@@ -1,74 +1,162 @@
 /* =====================================================
-   Hide native Tidal lyrics content 
+   Hide native Tidal lyrics content
    ===================================================== */
 
 /* Old UI */
-[data-test="lyrics-container-provider-info"] {
-    display: none !important;
-}
+[data-test="lyrics-container-provider-info"],
 [data-test="lyrics-content-container"] {
     display: none !important;
 }
 
-/* New UI */
-#nowPlaying.lyplus-active [data-test="now-playing-lyrics"] {
+/* New UI: hide native lyrics/empty-state/scrollbars immediately when YouLy+ is enabled or active */
+#wimp.lyplus-enabled [data-test="new-now-playing"] [data-test="now-playing-lyrics"] > :not(#lyplus-patch-container):not(#lyrics-plus-buttons-wrapper):not(.lyrics-plus-toast),
+#wimp.lyplus-enabled [data-test="new-now-playing"] [data-test="now-playing-lyrics"] > [data-overlayscrollbars-contents],
+#wimp.lyplus-enabled [data-test="new-now-playing"] [data-test="now-playing-lyrics"] [data-overlayscrollbars-contents] > :not(#lyplus-patch-container):not(#lyrics-plus-buttons-wrapper):not(.lyrics-plus-toast),
+[data-test="new-now-playing"].lyplus-active [data-test="now-playing-lyrics"] > :not(#lyplus-patch-container):not(#lyrics-plus-buttons-wrapper):not(.lyrics-plus-toast),
+[data-test="new-now-playing"].lyplus-active [data-test="now-playing-lyrics"] > [data-overlayscrollbars-contents],
+[data-test="new-now-playing"].lyplus-active [data-test="now-playing-lyrics"] [data-overlayscrollbars-contents] > :not(#lyplus-patch-container):not(#lyrics-plus-buttons-wrapper):not(.lyrics-plus-toast) {
     display: none !important;
 }
 
 /* =====================================================
    Shared patch container
    ===================================================== */
+[data-test="now-playing-lyrics"] {
+    position: relative !important;
+    height: 100%;
+    width: 100%;
+    min-height: 0;
+    overflow: visible;
+}
+
 #lyplus-patch-container {
     opacity: 1;
     height: 100%;
     width: 100%;
     min-height: 285px;
     z-index: 1;
-    display: none; /* shown by JS when active */
+    display: block;
     position: relative;
     mix-blend-mode: plus-lighter;
-    mask-image: linear-gradient(to bottom, #0000 0%, #000 10%, #000 90%, #0000 100%);
-    -webkit-mask-image: linear-gradient(to bottom, #0000 0%, #000 10%, #000 90%, #0000 100%);
-    overflow: scroll;
+    mask-image: linear-gradient(to bottom, transparent 0%, black 20%, black 76%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 20%, black 76%, transparent 100%);
+    overflow-y: scroll;
+    overflow-x: hidden;
     scrollbar-width: none;
-    --lyrics-scroll-padding-top: 15%;
+    --lyrics-scroll-padding-top: 25%;
     scroll-padding-top: 25%;
     scroll-padding-block-start: 25%;
-    overflow-anchor: auto;
+    overflow-anchor: none;
     will-change: scroll-position;
-    scroll-snap-type: y proximity;
+}
+
+#lyplus-patch-container::-webkit-scrollbar {
+    display: none;
 }
 
 #lyplus-patch-container #lyrics-plus-container {
     display: block;
 }
 
-/* =====================================================
-   NEW UI styles scoped to #nowPlaying
-   ===================================================== */
+/* Song Palette & Override Palette */
+#lyrics-plus-container.use-song-palette-all-modes.word-by-word-mode,
+#lyrics-plus-container.use-song-palette-all-modes.line-by-line-mode,
+[class*="_fullscreen_"] #lyrics-plus-container.use-song-palette-fullscreen.word-by-word-mode,
+[class*="_fullscreen_"] #lyrics-plus-container.use-song-palette-fullscreen.line-by-line-mode,
+#lyrics-plus-container.fullscreen.use-song-palette-fullscreen.word-by-word-mode,
+#lyrics-plus-container.fullscreen.use-song-palette-fullscreen.line-by-line-mode {
+    --lyplus-lyrics-pallete: var(--lyplus-song-pallete);
+}
 
-/* Our custom Lyrics button */
-#nowPlaying #lyrics-plus-btn {
+#lyplus-patch-container.override-palette-color,
+#lyplus-patch-container.use-song-palette-all-modes,
+[class*="_fullscreen_"] #lyplus-patch-container.use-song-palette-fullscreen {
+    mix-blend-mode: normal;
+}
+
+/* =====================================================
+   NEW UI styles scoped to [data-test="new-now-playing"]
+   ===================================================== */
+[data-test="new-now-playing"] [data-lyplus-custom-btn] {
     cursor: pointer;
 }
 
-/* Panel wrapper — make it fill available space when active */
-#nowPlaying [class*="panelWrapper"][class*="Active"] {
+[data-test="new-now-playing"] [class*="panelWrapper"][class*="Active"],
+[data-test="new-now-playing"] [class*="panelWrapper"]:has([data-lyplus-fallback-panel="true"]) {
+    display: block;
     flex: 1;
     min-height: 0;
     overflow: hidden;
 }
 
-/* Lyrics content inside new panel */
-#nowPlaying #lyplus-patch-container {
-    max-height: 56svh;
+[data-test="new-now-playing"] #lyplus-patch-container {
+    height: 100%;
+    max-height: 100%;
     min-height: 285px;
+    --lyrics-scroll-padding-top: 25%;
+    scroll-padding-top: 25%;
+    scroll-padding-block-start: 25%;
+}
+
+[data-test="new-now-playing"] #lyrics-plus-container {
+    display: block !important;
+    --lyplus-font-size-base: clamp(24px, 2.2vw, 34px);
+    padding-bottom: 50vh;
+}
+
+[class*="_fullscreen_"] [data-test="new-now-playing"] #lyplus-patch-container,
+[data-test="new-now-playing"][class*="_fullscreen_"] #lyplus-patch-container,
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] #lyplus-patch-container,
+:fullscreen [data-test="new-now-playing"] #lyplus-patch-container,
+:-webkit-full-screen [data-test="new-now-playing"] #lyplus-patch-container {
+    --lyrics-scroll-padding-top: 28%;
+    scroll-padding-top: 28%;
+    scroll-padding-block-start: 28%;
+    mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 70%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 70%, transparent 100%);
+}
+
+[class*="_fullscreen_"] [data-test="new-now-playing"] #lyrics-plus-container,
+[data-test="new-now-playing"][class*="_fullscreen_"] #lyrics-plus-container,
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] #lyrics-plus-container,
+:fullscreen [data-test="new-now-playing"] #lyrics-plus-container,
+:-webkit-full-screen [data-test="new-now-playing"] #lyrics-plus-container {
+    --lyplus-font-size-base: calc(1.84vh + 1.84vw);
+}
+
+[class*="_fullscreen_"] [data-test="new-now-playing"] .lyrics-line:not(.lyrics-gap),
+[data-test="new-now-playing"][class*="_fullscreen_"] .lyrics-line:not(.lyrics-gap),
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] .lyrics-line:not(.lyrics-gap),
+:fullscreen [data-test="new-now-playing"] .lyrics-line:not(.lyrics-gap),
+:-webkit-full-screen [data-test="new-now-playing"] .lyrics-line:not(.lyrics-gap) {
+    margin-bottom: 0.39em;
+}
+
+/* Hide/fade deactivated past lines above active line in Fullscreen (matches YTMusic) */
+[class*="_fullscreen_"] [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).past-line,
+[class*="_fullscreen_"] [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).post-active-line,
+[class*="_fullscreen_"] [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap)[class*="prev-"],
+[data-test="new-now-playing"][class*="_fullscreen_"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).past-line,
+[data-test="new-now-playing"][class*="_fullscreen_"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).post-active-line,
+[data-test="new-now-playing"][class*="_fullscreen_"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap)[class*="prev-"],
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).past-line,
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).post-active-line,
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap)[class*="prev-"],
+:fullscreen [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).past-line,
+:fullscreen [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).post-active-line,
+:fullscreen [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap)[class*="prev-"],
+:-webkit-full-screen [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).past-line,
+:-webkit-full-screen [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap).post-active-line,
+:-webkit-full-screen [data-test="new-now-playing"] #lyrics-plus-container:not(.not-focused) .lyrics-line:not(.lyrics-gap)[class*="prev-"] {
+    opacity: 0;
+    transition: opacity 0.3s ease 0.3s, transform 0.4s ease var(--lyrics-line-delay, 0ms), filter 0.3s ease;
 }
 
 /* =====================================================
    OLD UI #lyrics-plus-panel
    ===================================================== */
 #lyrics-plus-panel {
+    position: relative;
     height: 100%;
     width: 100%;
     min-height: 285px;
@@ -79,6 +167,7 @@
 #lyrics-plus-panel #lyrics-plus-container {
     display: block;
     min-height: 60svh;
+    padding-bottom: 50vh;
 }
 
 #lyrics-plus-panel #lyplus-patch-container {
@@ -101,30 +190,37 @@
     left: 80%;
 }
 
-.lyplus-blur-container {
-    display: block;
-    z-index: -1;
+/* =====================================================
+   Lyrics+ control buttons (New UI: bottom-right inside lyrics pane)
+   ===================================================== */
+[data-lyplus-btn-parent="true"] #lyrics-plus-buttons-wrapper {
+    display: flex;
     position: absolute;
-    height: 100vh;
-    width: 100vw;
-}
-#lyrics-plus-container {
-    display: block !important;
-    padding-top: 50%;
-    padding-bottom: 100% !important;
-    --lyplus-font-size-base: 35px !important;
-}
-._scrollArea_200f837 [data-overlayscrollbars-contents],
-[data-test="now-playing-lyrics"] > [data-overlayscrollbars-contents] {
-    display: none;
-}
-#lyplus-active-patch {
-    scrollbar-width: none;
+    bottom: 16px;
+    right: 16px;
+    top: auto;
+    left: auto;
+    width: min-content;
+    height: min-content;
+    z-index: 10;
+    gap: 10px;
 }
 
-/* =====================================================
-   Lyrics+ control buttons
-   ===================================================== */
+[data-lyplus-btn-parent="true"] #lyrics-plus-translation-dropdown,
+[data-lyplus-btn-parent="true"] #lyrics-plus-options-dropdown {
+    bottom: calc(100% + 8px);
+    top: auto;
+    right: 0;
+    left: auto;
+    z-index: 1005;
+    pointer-events: auto;
+}
+
+[data-lyplus-btn-parent="true"] .lyrics-plus-toast {
+    bottom: 4.5em;
+    z-index: 20;
+}
+
 #lyrics-plus-buttons-wrapper button {
     background: #ffffff14;
     border: 1px solid rgba(255, 255, 255, 0.1);
@@ -144,7 +240,11 @@
    Dynamic player background
    ===================================================== */
 #wimp.dynamic-player [data-test="new-now-playing"] .lyplus-blur-container,
-[class*="_fullscreen_"] [data-test="new-now-playing"] .lyplus-blur-container {
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] .lyplus-blur-container,
+[class*="_fullscreen_"] [data-test="new-now-playing"] .lyplus-blur-container,
+[data-test="new-now-playing"][class*="_fullscreen_"] .lyplus-blur-container,
+:fullscreen [data-test="new-now-playing"] .lyplus-blur-container,
+:-webkit-full-screen [data-test="new-now-playing"] .lyplus-blur-container {
     display: block;
     position: fixed;
     inset: 0;
@@ -152,29 +252,365 @@
     height: 100vh;
     opacity: 1;
     z-index: 1;
+    --webgl-post-process: saturate(2.5) black-scrim(0.5) white-scrim(0.051) brightness(0.85) contrast(1);
+    --webgl-post-process-tick: 1;
 }
 
-#wimp.dynamic-player [data-test="new-now-playing"][class*="_nowPlayingHidden_"] .lyplus-blur-container {
+#wimp.dynamic-player [data-test="new-now-playing"] .lyplus-blur-container.lyplus-bg-ipad,
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] .lyplus-blur-container.lyplus-bg-ipad,
+[class*="_fullscreen_"] [data-test="new-now-playing"] .lyplus-blur-container.lyplus-bg-ipad,
+[data-test="new-now-playing"][class*="_fullscreen_"] .lyplus-blur-container.lyplus-bg-ipad,
+:fullscreen [data-test="new-now-playing"] .lyplus-blur-container.lyplus-bg-ipad,
+:-webkit-full-screen [data-test="new-now-playing"] .lyplus-blur-container.lyplus-bg-ipad {
+    --webgl-post-process: saturate(1) black-scrim(0.55) white-scrim(0.1) brightness(1) contrast(1);
+    --webgl-post-process-tick: 2;
+}
+
+#wimp.dynamic-player [data-test="new-now-playing"][class*="_nowPlayingHidden_"] .lyplus-blur-container,
+[data-test="new-now-playing"][class*="_nowPlayingHidden_"] .lyplus-blur-container {
     display: none;
     opacity: 0;
 }
 
 #wimp.dynamic-player [data-test="new-now-playing"].has-blur-container > [class*="_background_"],
-[class*="_fullscreen_"] [data-test="new-now-playing"].has-blur-container > [class*="_background_"] {
-    background-color: transparent !important;
+#wimp.lyplus-fullscreen [data-test="new-now-playing"].has-blur-container > [class*="_background_"],
+[class*="_fullscreen_"] [data-test="new-now-playing"].has-blur-container > [class*="_background_"],
+[data-test="new-now-playing"][class*="_fullscreen_"].has-blur-container > [class*="_background_"],
+:fullscreen [data-test="new-now-playing"].has-blur-container > [class*="_background_"],
+:-webkit-full-screen [data-test="new-now-playing"].has-blur-container > [class*="_background_"] {
+    background: transparent !important;
+    background-image: none !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
 }
 
 #wimp.dynamic-player [data-test="new-now-playing"] > header,
+#wimp.dynamic-player [data-test="new-now-playing"] > footer,
+#wimp.dynamic-player [data-test="new-now-playing"] > [data-test="footer-player"],
 #wimp.dynamic-player [data-test="new-now-playing"] > [class*="_content_"],
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] > header,
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] > footer,
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] > [data-test="footer-player"],
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] > [class*="_content_"],
 [class*="_fullscreen_"] [data-test="new-now-playing"] > header,
-[class*="_fullscreen_"] [data-test="new-now-playing"] > [class*="_content_"] {
+[class*="_fullscreen_"] [data-test="new-now-playing"] > footer,
+[class*="_fullscreen_"] [data-test="new-now-playing"] > [data-test="footer-player"],
+[class*="_fullscreen_"] [data-test="new-now-playing"] > [class*="_content_"],
+[data-test="new-now-playing"][class*="_fullscreen_"] > header,
+[data-test="new-now-playing"][class*="_fullscreen_"] > footer,
+[data-test="new-now-playing"][class*="_fullscreen_"] > [data-test="footer-player"],
+[data-test="new-now-playing"][class*="_fullscreen_"] > [class*="_content_"],
+:fullscreen [data-test="new-now-playing"] > header,
+:fullscreen [data-test="new-now-playing"] > footer,
+:fullscreen [data-test="new-now-playing"] > [data-test="footer-player"],
+:fullscreen [data-test="new-now-playing"] > [class*="_content_"],
+:-webkit-full-screen [data-test="new-now-playing"] > header,
+:-webkit-full-screen [data-test="new-now-playing"] > footer,
+:-webkit-full-screen [data-test="new-now-playing"] > [data-test="footer-player"],
+:-webkit-full-screen [data-test="new-now-playing"] > [class*="_content_"] {
     position: relative;
     z-index: 2;
 }
 
-#wimp.dynamic-player.has-hidden-now-playing ._player_8c80ae6._notFullscreen_60c5a14,
 #wimp.dynamic-player.has-hidden-now-playing [data-test="footer-player"][class*="_notFullscreen_"] {
     background-color: #0000004d;
     backdrop-filter: blur(23px);
     box-shadow: 0 -6px 24px #0000003d;
+}
+
+/* =====================================================
+   Fullscreen: YTMusic-style layout, song info & auto-hide
+   ===================================================== */
+html.lyplus-hide-cursor,
+html.lyplus-hide-cursor *,
+body.lyplus-hide-cursor,
+body.lyplus-hide-cursor * {
+    cursor: none !important;
+}
+
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] > [class*="_content_"],
+:fullscreen [data-test="new-now-playing"] > [class*="_content_"],
+:-webkit-full-screen [data-test="new-now-playing"] > [class*="_content_"] {
+    height: 100vh !important;
+    max-height: 100vh !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+}
+
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] [class*="_contentInner_"],
+:fullscreen [data-test="new-now-playing"] [class*="_contentInner_"],
+:-webkit-full-screen [data-test="new-now-playing"] [class*="_contentInner_"] {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    height: 100vh !important;
+    max-height: 100vh !important;
+}
+
+/* Left artwork card & song info (Fullscreen, proportioned like YTMusic ~30.5vw / 49vh) */
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"],
+:fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"],
+:-webkit-full-screen [data-test="new-now-playing"] [class*="_artworkWrapper_"] {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 1.1em !important;
+    height: auto !important;
+    flex: 0 0 46% !important;
+    max-width: 46% !important;
+}
+
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] [class*="_panelWrapper_"][class*="_panelWrapperActive_"],
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] [class*="_panelWrapper_"]:has([data-lyplus-fallback-panel="true"]),
+:fullscreen [data-test="new-now-playing"] [class*="_panelWrapper_"][class*="_panelWrapperActive_"],
+:fullscreen [data-test="new-now-playing"] [class*="_panelWrapper_"]:has([data-lyplus-fallback-panel="true"]),
+:-webkit-full-screen [data-test="new-now-playing"] [class*="_panelWrapper_"][class*="_panelWrapperActive_"],
+:-webkit-full-screen [data-test="new-now-playing"] [class*="_panelWrapper_"]:has([data-lyplus-fallback-panel="true"]) {
+    display: block !important;
+    flex: 1 1 54% !important;
+    width: auto !important;
+    height: 100vh !important;
+    max-height: 100vh !important;
+    min-width: 0 !important;
+}
+
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info),
+:fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info),
+:-webkit-full-screen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info) {
+    width: min(30.5vw, 49vh) !important;
+    height: min(30.5vw, 49vh) !important;
+    max-width: min(30.5vw, 49vh) !important;
+    max-height: min(30.5vw, 49vh) !important;
+    flex: 0 0 auto !important;
+    border: none !important;
+    outline: none !important;
+    border-radius: 2em !important;
+    overflow: hidden !important;
+    background: transparent !important;
+    box-shadow: 0 1em 3em #00000038 !important;
+}
+
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info) :is(figure, [data-test="now-playing-artwork"], [data-test="current-media-imagery"]),
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info)::before,
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info)::after,
+:fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info) :is(figure, [data-test="now-playing-artwork"], [data-test="current-media-imagery"]),
+:fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info)::before,
+:fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info)::after,
+:-webkit-full-screen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info) :is(figure, [data-test="now-playing-artwork"], [data-test="current-media-imagery"]),
+:-webkit-full-screen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info)::before,
+:-webkit-full-screen [data-test="new-now-playing"] [class*="_artworkWrapper_"] > :not(.lyplus-tidal-song-info)::after {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    border: none !important;
+    outline: none !important;
+    box-shadow: none !important;
+    border-radius: inherit !important;
+    background: transparent !important;
+}
+
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] img,
+:fullscreen [data-test="new-now-playing"] [class*="_artworkWrapper_"] img,
+:-webkit-full-screen [data-test="new-now-playing"] [class*="_artworkWrapper_"] img {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    border: none !important;
+    border-radius: inherit !important;
+}
+
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] .lyplus-tidal-song-info,
+:fullscreen [data-test="new-now-playing"] .lyplus-tidal-song-info,
+:-webkit-full-screen [data-test="new-now-playing"] .lyplus-tidal-song-info {
+    display: block;
+    flex-shrink: 0;
+    width: min(30.5vw, 49vh);
+    max-width: 100%;
+    text-align: left;
+    margin-top: 0.25em;
+}
+
+#wimp:not(.lyplus-fullscreen) .lyplus-tidal-song-info {
+    display: none;
+}
+
+.lyplus-tidal-song-info #lyrics-song-title {
+    font-size: clamp(1.35rem, 1.5vw, 1.9rem);
+    font-weight: 700;
+    color: #ffffffeb;
+    margin: 0 0 0.25rem 0;
+    line-height: 1.15;
+    width: 100%;
+    overflow: hidden;
+    position: relative;
+}
+
+.lyplus-tidal-song-info #lyrics-song-artist {
+    font-size: clamp(1.05rem, 1.15vw, 1.45rem);
+    font-weight: 600;
+    color: #ffffffa3;
+    margin: 0;
+    line-height: 1.2;
+    width: 100%;
+    overflow: hidden;
+    position: relative;
+}
+
+.lyplus-tidal-song-info .marquee-wrapper {
+    display: inline-flex;
+    gap: var(--gap, 60px);
+    white-space: nowrap;
+    will-change: transform;
+    transform: translateZ(0);
+}
+
+.lyplus-tidal-song-info .marquee-content {
+    display: inline-block;
+    white-space: nowrap;
+}
+
+.lyplus-tidal-song-info .marquee-wrapper.animate {
+    animation: tidal-marquee-scroll var(--total-duration, 10s) linear infinite;
+}
+
+@keyframes tidal-marquee-scroll {
+    0%,
+    20% {
+        transform: translateX(0);
+    }
+    100% {
+        transform: translateX(calc(-1 * var(--marquee-distance, 0px)));
+    }
+}
+
+.lyplus-tidal-song-info .marquee-active {
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, black 12px, black calc(100% - 12px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0%, black 12px, black calc(100% - 12px), transparent 100%);
+}
+
+/* Top-right buttons in Fullscreen (dropdowns open downward, hidden when lyrics inactive) */
+[data-test="new-now-playing"]:not([data-lyplus-btn-parent="true"]) > #lyrics-plus-buttons-wrapper,
+[data-test="new-now-playing"]:not(.lyplus-active) > #lyrics-plus-buttons-wrapper {
+    display: none !important;
+}
+
+#wimp.lyplus-fullscreen [data-lyplus-btn-parent="true"] #lyrics-plus-buttons-wrapper,
+:fullscreen [data-lyplus-btn-parent="true"] #lyrics-plus-buttons-wrapper,
+:-webkit-full-screen [data-lyplus-btn-parent="true"] #lyrics-plus-buttons-wrapper {
+    position: fixed;
+    top: 25px;
+    right: 25px;
+    bottom: auto;
+    left: auto;
+    z-index: 1001;
+    pointer-events: auto;
+    transition: opacity 0.25s ease;
+}
+
+#wimp.lyplus-fullscreen [data-lyplus-btn-parent="true"] #lyrics-plus-translation-dropdown,
+#wimp.lyplus-fullscreen [data-lyplus-btn-parent="true"] #lyrics-plus-options-dropdown,
+:fullscreen [data-lyplus-btn-parent="true"] #lyrics-plus-translation-dropdown,
+:fullscreen [data-lyplus-btn-parent="true"] #lyrics-plus-options-dropdown,
+:-webkit-full-screen [data-lyplus-btn-parent="true"] #lyrics-plus-translation-dropdown,
+:-webkit-full-screen [data-lyplus-btn-parent="true"] #lyrics-plus-options-dropdown {
+    top: calc(100% + 8px);
+    bottom: auto;
+    right: 0;
+    left: auto;
+    z-index: 1005;
+    pointer-events: auto;
+}
+
+#wimp.lyplus-fullscreen [data-lyplus-btn-parent="true"] .lyrics-plus-toast,
+:fullscreen [data-lyplus-btn-parent="true"] .lyrics-plus-toast,
+:-webkit-full-screen [data-lyplus-btn-parent="true"] .lyrics-plus-toast {
+    top: 5em;
+    bottom: auto;
+}
+
+/* Auto-hide Header, Footer, & Control Buttons when mouse idle in Fullscreen */
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] > header,
+:fullscreen [data-test="new-now-playing"] > header,
+:-webkit-full-screen [data-test="new-now-playing"] > header {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 1000 !important;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.42), transparent) !important;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+#wimp.lyplus-fullscreen [data-test="new-now-playing"][data-lyplus-btn-parent="true"] > header,
+:fullscreen [data-test="new-now-playing"][data-lyplus-btn-parent="true"] > header,
+:-webkit-full-screen [data-test="new-now-playing"][data-lyplus-btn-parent="true"] > header {
+    padding-right: 124px;
+}
+
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] > footer,
+#wimp.lyplus-fullscreen [data-test="new-now-playing"] > [data-test="footer-player"],
+#wimp.lyplus-fullscreen [data-test="footer-player"],
+:fullscreen [data-test="new-now-playing"] > footer,
+:fullscreen [data-test="new-now-playing"] > [data-test="footer-player"],
+:fullscreen [data-test="footer-player"],
+:-webkit-full-screen [data-test="new-now-playing"] > footer,
+:-webkit-full-screen [data-test="new-now-playing"] > [data-test="footer-player"],
+:-webkit-full-screen [data-test="footer-player"] {
+    position: fixed !important;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1000 !important;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.5), transparent) !important;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+body.lyplus-hide-cursor #wimp.lyplus-fullscreen [data-test="new-now-playing"] > header:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :fullscreen [data-test="new-now-playing"] > header:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :-webkit-full-screen [data-test="new-now-playing"] > header:not(:hover):not(:focus-within) {
+    opacity: 0 !important;
+    transform: translateY(-10px);
+    pointer-events: none !important;
+}
+
+body.lyplus-hide-cursor #wimp.lyplus-fullscreen [data-test="new-now-playing"] > footer:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor #wimp.lyplus-fullscreen [data-test="new-now-playing"] > [data-test="footer-player"]:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor #wimp.lyplus-fullscreen [data-test="footer-player"]:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :fullscreen [data-test="new-now-playing"] > footer:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :fullscreen [data-test="new-now-playing"] > [data-test="footer-player"]:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :fullscreen [data-test="footer-player"]:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :-webkit-full-screen [data-test="new-now-playing"] > footer:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :-webkit-full-screen [data-test="new-now-playing"] > [data-test="footer-player"]:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :-webkit-full-screen [data-test="footer-player"]:not(:hover):not(:focus-within) {
+    opacity: 0 !important;
+    transform: translateY(10px);
+    pointer-events: none !important;
+}
+
+body.lyplus-hide-cursor #wimp.lyplus-fullscreen [data-lyplus-btn-parent="true"] #lyrics-plus-buttons-wrapper:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :fullscreen [data-lyplus-btn-parent="true"] #lyrics-plus-buttons-wrapper:not(:hover):not(:focus-within),
+body.lyplus-hide-cursor :-webkit-full-screen [data-lyplus-btn-parent="true"] #lyrics-plus-buttons-wrapper:not(:hover):not(:focus-within) {
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .lyplus-tidal-song-info .marquee-wrapper.animate {
+        animation: none !important;
+    }
+    #wimp.lyplus-fullscreen [data-test="new-now-playing"] > header,
+    #wimp.lyplus-fullscreen [data-test="new-now-playing"] > footer,
+    #wimp.lyplus-fullscreen [data-test="footer-player"],
+    #wimp.lyplus-fullscreen [data-lyplus-btn-parent="true"] #lyrics-plus-buttons-wrapper {
+        transition-duration: 0.01ms !important;
+        transform: none !important;
+    }
 }

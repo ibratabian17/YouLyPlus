@@ -919,6 +919,14 @@ function _compileProgramFromSources(vsSrc, fsSrc) {
     return prog;
 }
 
+function _resolveBgContainerParent() {
+    if (typeof LYPLUS_bgConfig.getBlurContainerParent === 'function') {
+        const customParent = LYPLUS_bgConfig.getBlurContainerParent();
+        if (customParent) return customParent;
+    }
+    return (LYPLUS_bgConfig.blurContainerParentSelector && document.querySelector(LYPLUS_bgConfig.blurContainerParentSelector)) || document.body;
+}
+
 function _observeBgParent(parent) {
     if (!bgObserver || !parent || _observedBgParent === parent) return;
     bgObserver.disconnect();
@@ -926,10 +934,38 @@ function _observeBgParent(parent) {
     bgObserver.observe(parent, { childList: true, subtree: false });
 }
 
+function LYPLUS_attachBgContainer(targetParent) {
+    if (!blurContainerElem || !targetParent) return false;
+    if (gl && gl.isContextLost && gl.isContextLost()) return false;
+    const moved = blurContainerElem.parentElement !== targetParent;
+    if (moved) {
+        targetParent.prepend(blurContainerElem);
+        _observeBgParent(targetParent);
+    }
+    if (moved || !globalAnimationId) {
+        _isCanvasVisible = true;
+        _postParamsDirty = true;
+        _viewportDirty = true;
+        _needsRedraw = true;
+        _schedulePostParamsSync();
+        if (!globalAnimationId && gl && !document.hidden) {
+            lastDrawTime = performance.now();
+            globalAnimationId = requestAnimationFrame(animateWebGLBackground);
+        }
+    }
+    return true;
+}
+
 function LYPLUS_setupBlurEffect() {
     console.log("LYPLUS: Setting up Optimized WebGL2...");
     _attachMediaPlayCapture();
     const pipeline = _getActivePipeline();
+
+    lastAppliedArtworkIdentifier = null;
+    currentProcessingArtworkIdentifier = null;
+    pendingArtworkUrl = null;
+    isProcessingArtwork = false;
+    artworkTransitionProgress = 1.0;
 
     canvasDimensions.width = 0;
     canvasDimensions.height = 0;
@@ -955,7 +991,7 @@ function LYPLUS_setupBlurEffect() {
     webglCanvas.id = 'lyplus-webgl-canvas';
     webglCanvas.style.cssText = 'width:100%;height:100%;display:block;pointer-events:none;';
     blurContainerElem.appendChild(webglCanvas);
-    const containerParent = document.querySelector(LYPLUS_bgConfig.blurContainerParentSelector) || document.body;
+    const containerParent = _resolveBgContainerParent();
     containerParent.prepend(blurContainerElem);
 
     blurContainerElem.style.transition = '--webgl-post-process-tick 0.001ms step-start';
@@ -1568,11 +1604,18 @@ function checkBg() {
     }
 
     if (!blurContainerElem.isConnected) {
-        const parent = document.querySelector(LYPLUS_bgConfig.blurContainerParentSelector) || document.body;
+        const parent = _resolveBgContainerParent();
         if (parent) {
             parent.prepend(blurContainerElem);
             _observeBgParent(parent);
-            if (!globalAnimationId) globalAnimationId = requestAnimationFrame(animateWebGLBackground);
+            _postParamsDirty = true;
+            _viewportDirty = true;
+            _needsRedraw = true;
+            _schedulePostParamsSync();
+            if (!globalAnimationId && gl && !document.hidden) {
+                lastDrawTime = performance.now();
+                globalAnimationId = requestAnimationFrame(animateWebGLBackground);
+            }
         } else {
             bgCheckRetryTimeout = setTimeout(checkBg, 100);
         }
@@ -1592,7 +1635,7 @@ window.addEventListener('message', (event) => {
         let targetUrl = event.data?.artworkUrl;
         if (!targetUrl && LYPLUS_bgConfig.artworkSelector) {
             const el = document.querySelector(LYPLUS_bgConfig.artworkSelector);
-            if (el) targetUrl = el.src;
+            if (el) targetUrl = el.src || el.querySelector?.('img')?.src || '';
         }
         LYPLUS_requestProcessNewArtwork(targetUrl);
     } else if (type === 'LYPLUS_reattachBg') {
