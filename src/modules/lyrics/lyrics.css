@@ -37,9 +37,9 @@
 
     --lyplus-fade-gap-timing-function: ease-out;
 
-    --lyplus-lyrics-elevation: -0.05em;
-    --lyplus-spring-elevation-duration: 1300ms;
-    --lyplus-spring-elevation-timing: linear(0, 0.012, 0.044, 0.089, 0.143, 0.201, 0.261, 0.322, 0.381, 0.438, 0.492, 0.543, 0.590, 0.633, 0.673, 0.709, 0.741, 0.771, 0.797, 0.821, 0.842, 0.861, 0.878, 0.893, 0.906, 0.918, 0.928, 0.937, 0.945, 0.952, 0.958, 0.964, 0.968, 0.972, 0.976, 0.979, 0.982, 0.984, 0.986, 0.988, 1);
+    --lyplus-lyrics-elevation: -0.059em;
+    --lyplus-spring-elevation-duration: 1400ms;
+    --lyplus-spring-elevation-timing: linear(0, 0.014, 0.049, 0.100, 0.160, 0.225, 0.292, 0.359, 0.425, 0.487, 0.545, 0.599, 0.648, 0.693, 0.733, 0.769, 0.801, 0.830, 0.855, 0.877, 0.895, 0.912, 0.926, 0.938, 0.949, 0.957, 0.965, 0.971, 0.977, 0.981, 0.985, 0.988, 0.990, 0.992, 0.994, 0.996, 0.997, 0.998, 0.998, 0.999, 1);
 
     --lyplus-spring-scroll: true;
     --lyplus-spring-dynamic: true;
@@ -513,7 +513,7 @@
     white-space: break-spaces;
     font-variant-ligatures: none;
     font-feature-settings: "liga" 0;
-    transition: color 0.5s ease, background-color 0.5s ease, transform 0.7s ease;
+    transition: color 0.5s ease, background-color 0.5s ease, transform var(--lyplus-spring-elevation-duration) var(--lyplus-spring-elevation-timing);
 }
 
 .lyrics-line.active:not(.lyrics-gap) .lyrics-syllable span.char {
@@ -525,7 +525,7 @@
 }
 
 .lyrics-line:not(.active) .lyrics-syllable.finished span.char {
-    transition: color 0.5s ease, background-color 0.5s ease;
+    transition: color 0.5s ease, background-color 0.5s ease, transform var(--lyplus-spring-elevation-duration) var(--lyplus-spring-elevation-timing);
 }
 
 .lyrics-line.active .lyrics-syllable span.char {
@@ -1067,10 +1067,10 @@ span.lyrics-source-provider {
 
 /* --- Translation container: break out of parent RTL direction ---
    Four cases based on parent line direction and translation text direction:
-   A) LTR line  + LTR translation  Ã¢â€ â€™ left-align,  direction: ltr  (default)
-   B) RTL line  + LTR translation  Ã¢â€ â€™ right-align, direction: ltr
-   C) LTR line  + RTL translation  Ã¢â€ â€™ right-align, direction: rtl  (.rtl-text on container)
-   D) RTL line  + RTL translation  Ã¢â€ â€™ right-align, direction: rtl
+   A) LTR line  + LTR translation  ÃƒÂ¢Ã¢â‚¬ Ã¢â‚¬â„¢ left-align,  direction: ltr  (default)
+   B) RTL line  + LTR translation  ÃƒÂ¢Ã¢â‚¬ Ã¢â‚¬â„¢ right-align, direction: ltr
+   C) LTR line  + RTL translation  ÃƒÂ¢Ã¢â‚¬ Ã¢â‚¬â„¢ right-align, direction: rtl  (.rtl-text on container)
+   D) RTL line  + RTL translation  ÃƒÂ¢Ã¢â‚¬ Ã¢â‚¬â„¢ right-align, direction: rtl
    JS adds .rtl-text to the container when translatedText contains RTL chars. */
 
 /* Case A: LTR translation under LTR line (default) */
@@ -1091,7 +1091,7 @@ span.lyrics-source-provider {
     text-align: start;
 }
 
-/* Case C: RTL translation under LTR line ("flipped" Ã¢â‚¬â€ e.g. Arabic is the translation) */
+/* Case C: RTL translation under LTR line ("flipped" ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â e.g. Arabic is the translation) */
 .lyrics-line:not(.rtl-text) .lyrics-translation-container.rtl-text {
     direction: rtl;
     unicode-bidi: embed;
@@ -1274,25 +1274,9 @@ canvas#lyplus-webgl-canvas {
     pointer-events: none;
     color: transparent;
     -webkit-text-fill-color: transparent;
-    text-shadow: 0 0 0.2em rgb(255 255 255 / var(--char-glow-max, 0));
-    animation: char-glow var(--char-glow-duration) linear var(--char-glow-delay) both;
+    text-shadow: 0 0 0.147em rgb(255 255 255 / 0.5);
+    opacity: 0;
     z-index: -1;
-}
-
-@keyframes char-glow {
-    0%,
-    100% {
-        opacity: 0;
-    }
-    15% {
-        opacity: 0.8;
-    }
-    30% {
-        opacity: 1;
-    }
-    60% {
-        opacity: 0.3;
-    }
 }
 
 @keyframes fade-gap {

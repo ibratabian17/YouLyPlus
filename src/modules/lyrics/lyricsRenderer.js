@@ -1110,6 +1110,7 @@ class LyricsPlusRenderer {
               charSpan._preWipeDuration = gradientDurationMs;
             }
 
+            charSpan._charWidthEm = referenceFontSizePx > 0 ? (charWidth / referenceFontSizePx) : 0.6;
             charSpan._syllableCharIndex = characterData.length;
             characterData.push({ charSpan, syllableSpan: sylSpan, isBackground: s.isBackground });
             charSpans.push(charSpan);
@@ -3483,11 +3484,15 @@ class LyricsPlusRenderer {
    * @param {number} offsetAboveDelta - Known vertical layout shift occurring above activeLine in this tick.
    * @param {number} totalHeightDelta - Known total height change occurring in the container in this tick.
    */
-  _computeScrollDelayIncrement(durationMs = 300) {
-    const isRelaxMode = !!(this.currentSettings && this.currentSettings.relaxScroll);
-    let d = Math.min(450, durationMs > 0 ? durationMs : 300);
-    if (isRelaxMode) d *= 1.5;
-    return d * (isRelaxMode ? 0.05 : 0.1);
+  /**
+   * Apple Music Android 6.5.3 (Ua/B.java) tapering triangular stagger delay:
+   * base = 25ms, capped at 4 steps -> 0, 25, 44, 56, 63ms.
+   */
+  _computeAmStaggerDelay(step, isRelaxMode = false) {
+    if (step <= 0) return 0;
+    const baseMs = isRelaxMode ? 32 : 25;
+    const k = Math.min(step, 4);
+    return Math.round((baseMs * 0.25) * (5 * k - (k * (k + 1)) / 2));
   }
 
   _getRealViewportStartIndex(scrollTop, startHint, maxIdx, shiftFn = null) {
@@ -3506,7 +3511,7 @@ class LyricsPlusRenderer {
     return i;
   }
 
-  _resolvePreLeadWindow(realVisStart, targetIdx, maxSteps = 8) {
+  _resolvePreLeadWindow(realVisStart, targetIdx, maxSteps = 4) {
     const lines = this.cachedLyricsLines;
     if (!lines || targetIdx <= realVisStart) return { startIdx: realVisStart, steps: 0 };
     const endIdx = Math.min(lines.length, targetIdx);
@@ -3764,9 +3769,9 @@ class LyricsPlusRenderer {
         // let the loop advance past sub-frame transients (e.g. 1ms overlaps).
         if (e + 1 < events.length && (events[e + 1] - evtT) < 16) {
           // Record as fallback in case the next boundary is a subset that keeps this primary
-          if (!firstTransition) firstTransition = { targetIdx: nextPrimary, transitionTimeMs: evtT };
+          if (!firstTransition) firstTransition = { targetIdx: nextPrimary, activeGroupEnd: rLast, transitionTimeMs: evtT };
         } else {
-          return { targetIdx: nextPrimary, transitionTimeMs: evtT };
+          return { targetIdx: nextPrimary, activeGroupEnd: rLast, transitionTimeMs: evtT };
         }
       }
 
@@ -4356,12 +4361,12 @@ class LyricsPlusRenderer {
             if (vi !== undefined && vi < visMinHint) visMinHint = vi;
           }
         }
+        const isRelaxMode = !!(this.currentSettings && this.currentSettings.relaxScroll);
         const rawVisStart = this._getRealViewportStartIndex(scroller.scrollTop, visMinHint, curPrimaryIdx);
-        const delayInc = this._computeScrollDelayIncrement(scrollDurationMs);
         const maxProbeSteps = this._resolvePreLeadWindow(rawVisStart, Math.min(linesLen - 1, curPrimaryIdx + 2)).steps;
-        const maxProbeMs = maxProbeSteps * delayInc;
+        const maxProbeMs = this._computeAmStaggerDelay(maxProbeSteps, isRelaxMode);
         const nextStepEst = this._resolvePreLeadWindow(rawVisStart, curPrimaryIdx + 1).steps;
-        this._cachedPreLeadMs = nextStepEst * delayInc;
+        this._cachedPreLeadMs = this._computeAmStaggerDelay(nextStepEst, isRelaxMode);
 
         if (maxProbeMs > 0) {
           const transition = this._findNextPreLeadTransition(
@@ -4375,9 +4380,9 @@ class LyricsPlusRenderer {
           );
 
           if (transition) {
-            const { targetIdx, transitionTimeMs } = transition;
+            const { targetIdx, activeGroupEnd, transitionTimeMs } = transition;
             const { startIdx: finalVisStart, steps: finalSteps } = this._resolvePreLeadWindow(rawVisStart, targetIdx);
-            const finalPreLeadMs = finalSteps * delayInc;
+            const finalPreLeadMs = this._computeAmStaggerDelay(finalSteps, isRelaxMode);
             this._cachedPreLeadMs = finalPreLeadMs;
             const msUntilScroll = transitionTimeMs - currentTime;
 
@@ -4387,7 +4392,9 @@ class LyricsPlusRenderer {
               pendingPreLead = {
                 realVisStart: finalVisStart,
                 targetIdx,
+                activeGroupEnd: Math.max(targetIdx, activeGroupEnd || targetIdx),
                 steps: finalSteps,
+                preLeadMs: finalPreLeadMs,
                 lateMs: Math.max(0, finalPreLeadMs - msUntilScroll),
                 transitionTimeMs
               };
@@ -4494,7 +4501,8 @@ class LyricsPlusRenderer {
         const scrolledIdx = this._lineIndex(lineToScroll);
         if (scrolledIdx >= 0 && scrolledIdx + 1 < linesLen) {
           const nextSteps = this._resolvePreLeadWindow(scrollSnapshot.nextRealVisStart, scrolledIdx + 1).steps;
-          this._cachedPreLeadMs = nextSteps * this._computeScrollDelayIncrement(scrollDurationMs);
+          const isRelaxMode = !!(this.currentSettings && this.currentSettings.relaxScroll);
+          this._cachedPreLeadMs = this._computeAmStaggerDelay(nextSteps, isRelaxMode);
         } else {
           this._cachedPreLeadMs = 0;
         }
@@ -6175,55 +6183,146 @@ class LyricsPlusRenderer {
     return animator;
   }
 
-  static _springProgress(time, response) {
+  /**
+   * Apple Music Android 6.5.3 (A.j0) syllable lift spring:
+   * dampingRatio = 0.93, stiffness = 25 (omega0 = 5 rad/s, omegaD = 5 * sqrt(1 - 0.93^2)).
+   */
+  static _springProgress(time) {
     if (time <= 0) return 0;
-    const phase = (2 * Math.PI * time) / Math.max(0.001, response);
-    return 1 - (1 + phase) * Math.exp(-phase);
+    const zeta = 0.93;
+    const omega0 = 5.0; // sqrt(stiffness = 25)
+    const omegaD = omega0 * Math.sqrt(1 - zeta * zeta);
+    const decay = Math.exp(-zeta * omega0 * time);
+    const p = 1 - decay * (Math.cos(omegaD * time) + (zeta * omega0 / omegaD) * Math.sin(omegaD * time));
+    return Math.min(1, Math.max(0, p));
   }
 
+  /**
+   * Exact cubic-bezier(0.25, 0.1, 0.25, 1.0) evaluator matching Apple Music Android A.f38940i0.
+   */
+  static _amEmphasisEase(x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    // Bezier X(u) for x1=0.25, x2=0.25 -> 3*(1-u)^2*u*0.25 + 3*(1-u)*u^2*0.25 + u^3
+    let u = x;
+    for (let i = 0; i < 5; i++) {
+      const inv = 1 - u;
+      const bx = 0.75 * inv * inv * u + 0.75 * inv * u * u + u * u * u;
+      const dx = 0.75 * inv * inv + 1.5 * inv * u * (0.25 - 0.25) + 3 * u * u - 1.5 * u * u + 0.75 * (1 - 2 * u) * u;
+      // Exact derivative of bx = 0.75*u - 0.75*u^2 + u^3 -> 0.75 - 1.5*u + 3*u^2
+      const d = 0.75 - 1.5 * u + 3 * u * u;
+      if (Math.abs(d) < 1e-6) break;
+      u = Math.min(1, Math.max(0, u - (bx - x) / d));
+    }
+    // Bezier Y(u) for y1=0.1, y2=1.0 -> 0.3*(1-u)^2*u + 3*(1-u)*u^2 + u^3
+    const inv = 1 - u;
+    return 0.3 * inv * inv * u + 3 * inv * u * u + u * u * u;
+  }
+
+  /**
+   * Apple Music Android 6.5.3 (A.a0) emphasis parameters:
+   * - phaseDur = min(3.0s, duration)
+   * - delay    = min(0.4 * duration / count, 0.4s)   (starts at 0 for char 0!)
+   * - hold     = (2 * duration) / count
+   * - maxScale = lerp(1.0, 1.14, clamp(duration, 1.0, 2.0) - 1.0)
+   * - glow     = (127.5 / 255) * peakEnvelope        (~0.50 max white shadow alpha)
+   */
   static _getEmphasisParams(duration, count) {
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-    const delay = Math.min((duration / count) * 0.4, 0.4);
-    const hold = (2 * duration) / count;
-    const response = Math.min(3, duration);
-    const emphasis = clamp(duration - 1, 0, 1);
-    const glow = 0.45 * clamp((duration - 1) / 0.5, 0, 1);
-    const spanDuration = hold + response * 2;
-    return { delay, hold, response, emphasis, glow, spanDuration };
+    const rawDur = Math.max(0.001, duration);
+    const phaseDur = Math.min(3.0, rawDur);
+    const delay = Math.min((0.4 * rawDur) / count, 0.4);
+    const hold = (2 * rawDur) / count;
+    const scaleT = clamp(rawDur, 1.0, 2.0) - 1.0;
+    const maxScale = 1.0 + 0.14 * scaleT;
+    const peakEnvelope = LyricsPlusRenderer._amEmphasisEase(Math.min(1, hold / phaseDur));
+    const glow = 0.5 * peakEnvelope;
+    const spanDuration = hold + phaseDur;
+    const wordSpanDuration = (count - 1) * delay + spanDuration;
+    return { delay, hold, phaseDur, response: phaseDur, maxScale, peakEnvelope, glow, spanDuration, wordSpanDuration };
   }
 
-  static _getEmphasisFrames(duration, count, index, elevationNum = -0.05, elevationUnit = "em") {
+  /**
+   * Pre-bakes synchronized per-character keyframes across the full word timeline,
+   * reproducing Apple Music Android's A.a0 rise/cancel-into-fall curve, C3439h scale,
+   * and TimeAnimator outward horizontal width compensation (translateX) with zero runtime RAF cost.
+   */
+  static _buildEmphasisWordFrames(duration, charWidthsEm, elevationNum = -0.059, elevationUnit = "em") {
+    const count = charWidthsEm.length;
     const isFirefox = LyricsPlusRenderer._isFirefox;
-    const cache = (LyricsPlusRenderer._emphasisFrameCache ||= new Map());
-    const key = `${duration}:${count}:${index}:${elevationNum}:${elevationUnit}:${isFirefox ? 1 : 0}`;
-    let frames = cache.get(key);
-    if (frames) return frames;
-
-    const SPREAD_EM = 0.05;
-    const LIFT_EM = 0.035;
-    const { response, hold, emphasis, spanDuration } =
-      LyricsPlusRenderer._getEmphasisParams(duration, count);
-    const half = Math.max(1, (count - 1) / 2);
-    const side = (index - (count - 1) / 2) / half; // -1 .. 1
     const extraRotate = isFirefox ? " rotate(0.0001deg)" : "";
+    const { delay, hold, phaseDur, maxScale, peakEnvelope, spanDuration, wordSpanDuration } =
+      LyricsPlusRenderer._getEmphasisParams(duration, count);
 
-    frames = Array.from({ length: 61 }, (_, frame) => {
-      const time = (spanDuration * frame) / 60;
-      const rise = frame === 60 ? 1 : LyricsPlusRenderer._springProgress(time, response);
-      const envelope = frame === 60
-        ? 0
-        : LyricsPlusRenderer._springProgress(time, response) *
-        (1 - LyricsPlusRenderer._springProgress(time - hold, response));
-      const x = side * SPREAD_EM * emphasis * envelope;
-      const y = elevationNum * rise - LIFT_EM * emphasis * envelope;
-      return {
-        offset: frame / 60,
-        transform: `translate3d(${x.toFixed(4)}em, ${y.toFixed(4)}${elevationUnit}, 1px) scale(${(1 + 0.1 * emphasis * envelope).toFixed(4)})${extraRotate}`,
-      };
-    });
-    if (cache.size >= 256) cache.delete(cache.keys().next().value);
-    cache.set(key, frames);
-    return frames;
+    const N = 60;
+    const transformFrames = Array.from({ length: count }, () => new Array(N + 1));
+    const glowFrames = Array.from({ length: count }, () => new Array(N + 1));
+    const mid = count % 2 === 0 ? (count / 2) - 0.5 : Math.floor(count / 2);
+    const ceilIdx = Math.ceil(mid) === mid ? mid + 1 : Math.ceil(mid);
+    const floorIdx = Math.floor(mid) === mid ? mid - 1 : Math.floor(mid);
+    const envs = new Array(count);
+    const halfExpand = new Array(count);
+    const scales = new Array(count);
+    const tx = new Array(count);
+
+    for (let step = 0; step <= N; step++) {
+      const offset = step / N;
+      const wordT = wordSpanDuration * offset;
+
+      for (let j = 0; j < count; j++) {
+        const localT = wordT - j * delay;
+        let env = 0;
+        if (localT > 0 && localT < spanDuration && step < N) {
+          if (localT <= hold) {
+            env = LyricsPlusRenderer._amEmphasisEase(localT / phaseDur);
+          } else {
+            env = peakEnvelope * (1 - LyricsPlusRenderer._amEmphasisEase((localT - hold) / phaseDur));
+          }
+        }
+        envs[j] = env;
+        const sc = 1 + (maxScale - 1) * env;
+        scales[j] = sc;
+        // C3439h.java line 42: ((scale - 1) * charWidth) / 2
+        halfExpand[j] = ((sc - 1) * charWidthsEm[j]) * 0.5;
+        tx[j] = 0;
+      }
+
+      if (count > 1) {
+        // A.java lines 2312-2351: accumulate outward to the left of center
+        for (let j = floorIdx; j >= 0; j--) {
+          let shift = halfExpand[j];
+          const next = j + 1;
+          if (next <= mid) shift += halfExpand[next];
+          if (next < mid) shift += Math.abs(tx[next]);
+          tx[j] = -shift * 0.5;
+        }
+        // A.java lines 2353-2383: accumulate outward to the right of center
+        for (let j = ceilIdx; j < count; j++) {
+          let shift = halfExpand[j];
+          const prev = j - 1;
+          if (prev >= mid) shift += halfExpand[prev];
+          if (prev > mid) shift += Math.abs(tx[prev]);
+          tx[j] = shift * 0.5;
+        }
+      }
+
+      for (let j = 0; j < count; j++) {
+        const localT = wordT - j * delay;
+        const rise = step === N ? 1 : LyricsPlusRenderer._springProgress(localT);
+        const y = elevationNum * rise;
+        transformFrames[j][step] = {
+          offset,
+          transform: `translate3d(${tx[j].toFixed(4)}em, ${y.toFixed(4)}${elevationUnit}, 1px) scale(${scales[j].toFixed(4)})${extraRotate}`,
+        };
+        // C3439h.java line 39: glow alpha tracks the exact same rise/cancel-into-fall envelope as scale
+        glowFrames[j][step] = {
+          offset,
+          opacity: Number(envs[j].toFixed(4)),
+        };
+      }
+    }
+
+    return { transformFrames, glowFrames };
   }
 
   _prepareEmphasis(wordSpan, durationMs) {
@@ -6231,32 +6330,34 @@ class LyricsPlusRenderer {
     if (!chars || chars.length === 0) return;
     const duration = Math.max(0.001, durationMs / 1000);
     const count = chars.length;
-    const { delay, response, glow, spanDuration } = LyricsPlusRenderer._getEmphasisParams(duration, count);
+    const { delay, phaseDur, glow, wordSpanDuration } =
+      LyricsPlusRenderer._getEmphasisParams(duration, count);
     const { num: elevationNum, unit: elevationUnit } = this._getElevationConfig();
+    const charWidthsEm = chars.map((s) => (s._charWidthEm > 0 ? s._charWidthEm : 0.6));
+    const { transformFrames, glowFrames } =
+      LyricsPlusRenderer._buildEmphasisWordFrames(duration, charWidthsEm, elevationNum, elevationUnit);
 
     for (let i = 0; i < count; i++) {
       const span = chars[i];
-      const startDelay = (i + 1) * delay * 1000;
-      span._emphasisFrames = LyricsPlusRenderer._getEmphasisFrames(duration, count, i, elevationNum, elevationUnit);
+      const charDelayMs = i * delay * 1000;
+      span._emphasisFrames = transformFrames[i];
+      span._emphasisGlowFrames = glow > 0 ? glowFrames[i] : null;
       span._emphasisTiming = {
-        duration: spanDuration * 1000,
-        delay: startDelay,
+        duration: wordSpanDuration * 1000,
+        delay: 0,
         fill: "both",
         easing: "linear",
       };
-      span._emphasisEnd = spanDuration * 1000 + startDelay;
-      span._emphasisStartDelay = startDelay;
+      span._emphasisEnd = wordSpanDuration * 1000;
+      span._emphasisStartDelay = charDelayMs;
       span._emphasisElevationNum = elevationNum;
       span._emphasisElevationUnit = elevationUnit;
       span._emphasisGlow = glow > 0;
-      span._emphasisResponse = response;
+      span._emphasisResponse = phaseDur;
       span._isEmphasisActive = false;
       if (glow > 0) {
         span.setAttribute("data-glyph", span._rawText ?? span.textContent ?? "");
         span.setAttribute("data-glow", "");
-        span.style.setProperty("--char-glow-max", `${glow}`);
-        span.style.setProperty("--char-glow-duration", `${spanDuration * 1000}ms`);
-        span.style.setProperty("--char-glow-delay", `${startDelay}ms`);
       }
     }
   }
@@ -6267,6 +6368,7 @@ class LyricsPlusRenderer {
       const span = chars[i];
       if (span._emphasis) {
         span._emphasis.animation.cancel();
+        if (span._emphasis.glowAnimation) span._emphasis.glowAnimation.cancel();
         span._emphasis = null;
       }
       if (span._emphasisFall) {
@@ -6300,7 +6402,10 @@ class LyricsPlusRenderer {
     for (let i = 0; i < chars.length; i++) {
       const span = chars[i];
       if (!span._emphasisFrames) continue;
-      if (span._emphasis) span._emphasis.animation.cancel();
+      if (span._emphasis) {
+        span._emphasis.animation.cancel();
+        if (span._emphasis.glowAnimation) span._emphasis.glowAnimation.cancel();
+      }
       if (span._emphasisFall) { span._emphasisFall.cancel(); span._emphasisFall = null; }
 
       if (!span._isEmphasisActive) {
@@ -6311,10 +6416,26 @@ class LyricsPlusRenderer {
       const animation = span.animate(span._emphasisFrames, span._emphasisTiming);
       const isPlaying = this._isSongPlaying();
       const rate = this._getEffectivePlaybackRate();
+      const clampedT = Math.min(elapsed, span._emphasisEnd);
       if (rate !== 1) animation.playbackRate = rate;
-      animation.currentTime = Math.min(elapsed, span._emphasisEnd);
+      animation.currentTime = clampedT;
       if (!isPlaying) animation.pause();
-      span._emphasis = { animation, end: span._emphasisEnd, startMs, glowEpoch: elapsed };
+
+      let glowAnimation = null;
+      if (span._emphasisGlowFrames) {
+        try {
+          glowAnimation = span.animate(span._emphasisGlowFrames, {
+            ...span._emphasisTiming,
+            pseudoElement: "::after",
+          });
+          if (rate !== 1) glowAnimation.playbackRate = rate;
+          glowAnimation.currentTime = clampedT;
+          if (!isPlaying) glowAnimation.pause();
+        } catch (_) {
+          glowAnimation = null;
+        }
+      }
+      span._emphasis = { animation, glowAnimation, end: span._emphasisEnd, startMs };
     }
   }
 
@@ -6329,16 +6450,84 @@ class LyricsPlusRenderer {
     return false;
   }
 
+  static _getSpringFallFrames(elevationNum = -0.059, elevationUnit = "em") {
+    const key = `${elevationNum}|${elevationUnit}|${LyricsPlusRenderer._isFirefox ? 1 : 0}`;
+    if (!LyricsPlusRenderer._springFallFramesCache) {
+      LyricsPlusRenderer._springFallFramesCache = new Map();
+    }
+    const cached = LyricsPlusRenderer._springFallFramesCache.get(key);
+    if (cached) return cached;
+
+    const extraRotate = LyricsPlusRenderer._isFirefox ? " rotate(0.0001deg)" : "";
+    const N = 40;
+    const durSec = 1.4; // Matches --lyplus-spring-elevation-duration (1400ms)
+    const frames = new Array(N + 1);
+    for (let i = 0; i <= N; i++) {
+      const f = i / N;
+      const progress = i === N ? 1 : LyricsPlusRenderer._springProgress(f * durSec);
+      const y = elevationNum * (1 - progress);
+      frames[i] = {
+        offset: f,
+        transform: `translate3d(0, ${y.toFixed(4)}${elevationUnit}, 1px)${extraRotate}`,
+      };
+    }
+    LyricsPlusRenderer._springFallFramesCache.set(key, frames);
+    return frames;
+  }
+
+  _startFinishedEmphasisFall(chars) {
+    if (!chars) return;
+    for (let i = 0; i < chars.length; i++) {
+      const span = chars[i];
+      const hadEmphasis = !!span._emphasis;
+      if (span._emphasis) {
+        span._emphasis.animation.cancel();
+        if (span._emphasis.glowAnimation) span._emphasis.glowAnimation.cancel();
+        span._emphasis = null;
+      }
+      if (span._emphasisFall) {
+        span._emphasisFall.cancel();
+        span._emphasisFall = null;
+      }
+      if (span._isEmphasisActive) {
+        span.classList.remove("emphasis-active");
+        span._isEmphasisActive = false;
+      }
+      if (!hadEmphasis) continue;
+
+      const elevationNum = span._emphasisElevationNum ?? -0.059;
+      const elevationUnit = span._emphasisElevationUnit || "em";
+      const frames = LyricsPlusRenderer._getSpringFallFrames(elevationNum, elevationUnit);
+      const fallAnim = span.animate(frames, {
+        duration: 1400,
+        easing: "linear",
+        fill: "none",
+      });
+      fallAnim.onfinish = () => {
+        if (span._emphasisFall === fallAnim) span._emphasisFall = null;
+      };
+      span._emphasisFall = fallAnim;
+    }
+  }
+
   _deferEmphasisCleanup(syllable, chars) {
     const token = {};
     syllable._emphasisCleanupToken = token;
     const pending = [];
     for (let i = 0; i < chars.length; i++) {
-      const a = chars[i]._emphasis?.animation;
-      if (a && a.playState !== "finished") {
-        pending.push(a.finished);
-        this._startEmphasisFall(chars[i]);
+      const span = chars[i];
+      const e = span._emphasis;
+      if (!e) continue;
+      if (e.animation.playState !== "finished") {
+        pending.push(e.animation.finished);
       }
+      const fallAnim = this._startEmphasisFall(span);
+      if (fallAnim) pending.push(fallAnim.finished);
+    }
+    if (pending.length === 0) {
+      syllable._emphasisCleanupToken = null;
+      this._clearEmphasis(chars);
+      return;
     }
     Promise.allSettled(pending).then(() => {
       if (syllable._emphasisCleanupToken !== token) return;
@@ -6349,34 +6538,42 @@ class LyricsPlusRenderer {
 
   _startEmphasisFall(span) {
     const e = span._emphasis;
-    if (!e) return;
-    if (span._emphasisFall) span._emphasisFall.cancel();
+    if (!e) return null;
+    if (span._emphasisFall) {
+      span._emphasisFall.cancel();
+      span._emphasisFall = null;
+    }
     const cur = Number(e.animation.currentTime);
-    const remaining = e.end - cur;
-    if (!(remaining > 0)) return;
+    const rate = e.animation.playbackRate || 1;
+    const remaining = Math.max(0, e.end - (Number.isFinite(cur) ? cur : e.end));
+    const remainingWall = rate > 0 ? remaining / rate : remaining;
+    const fallMs = 1400; // Exact match to normal word --lyplus-spring-elevation-duration
+    const totalWallDur = Math.max(fallMs, remainingWall);
 
-    const response = span._emphasisResponse || 1;
     const delay = span._emphasisStartDelay || 0;
-    const elevationNum = span._emphasisElevationNum ?? -0.05;
+    const elevationNum = span._emphasisElevationNum ?? -0.059;
     const elevationUnit = span._emphasisElevationUnit || "em";
     const fallAmount = -elevationNum;
-    const fallMs = Math.min(500, remaining);
-    const N = 30;
-    const frames = [];
+    const N = 40;
+    const frames = new Array(N + 1);
     for (let i = 0; i <= N; i++) {
       const f = i / N;
-      const ms = remaining * f;
-      const t = (cur + ms - delay) / 1000;
-      const rise = i === N ? 1 : LyricsPlusRenderer._springProgress(t, response);
-      const r = Math.min(1, ms / fallMs);
-      const ramp = r * r * (3 - 2 * r);
-      frames.push({ offset: f, translate: `0 ${(fallAmount * rise * ramp).toFixed(4)}${elevationUnit}` });
+      const ms = totalWallDur * f;
+      const animT = Math.min(e.end, (Number.isFinite(cur) ? cur : e.end) + ms * rate);
+      const rise = animT >= e.end ? 1 : LyricsPlusRenderer._springProgress((animT - delay) / 1000);
+      const fallProgress = ms >= fallMs ? 1 : LyricsPlusRenderer._springProgress(ms / 1000);
+      frames[i] = {
+        offset: f,
+        translate: `0 ${(fallAmount * rise * fallProgress).toFixed(4)}${elevationUnit}`,
+      };
     }
-    span._emphasisFall = span.animate(frames, {
-      duration: remaining,
+    const fallAnim = span.animate(frames, {
+      duration: totalWallDur,
       easing: "linear",
       fill: "forwards",
     });
+    span._emphasisFall = fallAnim;
+    return fallAnim;
   }
 
   _finishDeferredEmphasis(syllable, chars) {
@@ -6435,13 +6632,13 @@ class LyricsPlusRenderer {
       } else if (e.animation.playState === "running") {
         e.animation.pause();
       }
-      if (span._emphasisGlow) {
-        for (const eff of span.getAnimations()) {
-          if (eff.animationName === "char-glow") {
-            eff.currentTime = Math.max(0, elapsed - e.glowEpoch);
-            if (shouldBeRunning) eff.play();
-            else eff.pause();
-          }
+      if (e.glowAnimation) {
+        if (e.glowAnimation.playbackRate !== rate) e.glowAnimation.playbackRate = rate;
+        e.glowAnimation.currentTime = targetT;
+        if (shouldBeRunning) {
+          if (e.glowAnimation.playState !== "running") e.glowAnimation.play();
+        } else if (e.glowAnimation.playState === "running") {
+          e.glowAnimation.pause();
         }
       }
     }
@@ -6570,8 +6767,13 @@ class LyricsPlusRenderer {
     if (syllable._isGrowable) {
       if (syllable._syllableIdx === 0) {
         const chars = syllable.parentElement?.parentElement?._cachedChars;
-        if (deferEmphasis && !noFade && this._isEmphasisRunning(chars)) {
-          this._deferEmphasisCleanup(syllable, chars);
+        if (deferEmphasis && !noFade) {
+          if (this._isEmphasisRunning(chars)) {
+            this._deferEmphasisCleanup(syllable, chars);
+          } else {
+            syllable._emphasisCleanupToken = null;
+            this._startFinishedEmphasisFall(chars);
+          }
         } else {
           syllable._emphasisCleanupToken = null;
           this._clearEmphasis(chars);
@@ -6579,20 +6781,11 @@ class LyricsPlusRenderer {
       }
     }
 
-    // .cleanup only matches .lyrics-syllable.cleanup span.char in CSS;
-    // syllables without span.char children reset directly in a single pass.
-    if (noFade || !wasActive || !hasChars) {
-      if (wasActive || syllable._state !== 0) {
-        syllable.classList.remove("highlight", "finished", "pre-highlight", "cleanup");
-        syllable._state = 0;
-      }
-    } else {
-      if (!(syllable._state & 2)) {
-        syllable.classList.add("finished");
-        syllable._state |= 2;
-      }
-      syllable.classList.add("cleanup");
-      this._scheduleSyllableCleanup(syllable);
+    // Growable elevation fall is driven directly from t=0 via WAAPI spring;
+    // reset syllable classes immediately so color and elevation stay in sync with normal words.
+    if (wasActive || syllable._state !== 0) {
+      syllable.classList.remove("highlight", "finished", "pre-highlight", "cleanup");
+      syllable._state = 0;
     }
   }
 
@@ -6634,7 +6827,7 @@ class LyricsPlusRenderer {
             this._deferEmphasisCleanup(syl, chars);
           } else {
             syl._emphasisCleanupToken = null;
-            this._clearEmphasis(chars);
+            this._startFinishedEmphasisFall(chars);
           }
         }
       }
@@ -6643,10 +6836,7 @@ class LyricsPlusRenderer {
         for (let i = 0; i < syllablesLength; i++) {
           const syl = syllables[i];
           if (!syl) continue;
-          if (syl._cachedCharSpans && syl._cachedCharSpans.length > 0) {
-            syl.classList.add("cleanup");
-            this._scheduleSyllableCleanup(syl);
-          } else if (syl._state !== 0) {
+          if (syl._state !== 0) {
             syl.classList.remove("highlight", "finished", "pre-highlight", "cleanup");
             syl._state = 0;
           }
@@ -6727,7 +6917,7 @@ class LyricsPlusRenderer {
   _resolveElevationConfig() {
     const style = this.lyricsContainer ? getComputedStyle(this.lyricsContainer) : null;
     const raw = style ? style.getPropertyValue('--lyplus-lyrics-elevation').trim() : '';
-    const fallbackVal = -0.05;
+    const fallbackVal = -0.059;
     const fallbackUnit = 'em';
     if (!raw) {
       return { num: fallbackVal, unit: fallbackUnit };
@@ -6906,7 +7096,7 @@ class LyricsPlusRenderer {
     };
 
     const canAnimate = typeof Element.prototype.animate === 'function';
-    const waapiEasing = easing || 'cubic-bezier(.41, 0, .12, .99)';
+    const waapiEasing = easing || 'cubic-bezier(0.4, 0.1, 0, 1)';
     const FINAL_TRANSFORM = 'translateY(0px) translateZ(1px)';
 
     const applyLine = (line, delay, i, dur = scrollDuration, ease = waapiEasing) => {
@@ -6957,7 +7147,7 @@ class LyricsPlusRenderer {
         }
       }
 
-      const flatEasing = 'cubic-bezier(.41, 0, .12, .99)';
+      const flatEasing = 'cubic-bezier(0.4, 0.1, 0, 1)';
       const anchorTop = snapshot && !snapshot.hidden
         ? snapshot.activeOffsetTop
         : targetTop + this._getScrollPaddingTop();
@@ -6973,7 +7163,6 @@ class LyricsPlusRenderer {
       this._appliedScrollEasing = flatEasing;
       this._scrollAnimT0 = performance.now();
 
-      const maxStagger = 6;
       const down = delta > 0;
       let counter = 0;
       if (down) {
@@ -6981,7 +7170,7 @@ class LyricsPlusRenderer {
           const i = flipIdx[k];
           const line = flipLines[k];
           if (i > anchorIdx && !line._isGap) counter++;
-          const delay = i > anchorIdx ? Math.min(counter, maxStagger) * delayIncrement : 0;
+          const delay = i > anchorIdx ? this._computeAmStaggerDelay(counter, isRelaxMode) : 0;
           applyLine(line, delay, i, flipDuration, flatEasing);
         }
       } else {
@@ -6989,8 +7178,8 @@ class LyricsPlusRenderer {
           const i = flipIdx[k];
           const line = flipLines[k];
           if (i < anchorIdx && !line._isGap) counter++;
-          let delay = i < anchorIdx ? Math.min(counter, maxStagger) * delayIncrement : 0;
-          if (isRelaxMode) delay = delay / 2;
+          let delay = i < anchorIdx ? this._computeAmStaggerDelay(counter, isRelaxMode) : 0;
+          if (isRelaxMode) delay = Math.round(delay * 0.5);
           applyLine(line, delay, i, flipDuration, flatEasing);
         }
       }
@@ -7036,15 +7225,30 @@ class LyricsPlusRenderer {
     if (scrollingDown) {
       if (preLead && preLead.steps > 0) {
         const preVisStart = preLead.realVisStart;
+        const targetIdx = preLead.targetIdx;
+        const groupEndIdx = Math.max(targetIdx, preLead.activeGroupEnd || targetIdx);
+        const preLeadMs = preLead.preLeadMs;
         const lateMs = preLead.lateMs || 0;
         const loopStart = Math.min(start, preVisStart);
-        let delayCounter = 0;
+        let aboveCounter = 0;
+        let belowCounter = 0;
         for (let i = loopStart; i < end; i++) {
           const line = this.cachedLyricsLines[i];
           let delay = 0;
-          if (i >= preVisStart) {
-            delay = Math.max(0, delayCounter * delayIncrement - lateMs);
-            if (!line._isGap) delayCounter++;
+          if (i < preVisStart) {
+            // Above real viewport (top expander): move immediately with 0 delay
+            delay = 0;
+          } else if (i < targetIdx) {
+            // Real-viewport lines above active: Apple Music tapering wave leading into targetIdx
+            delay = Math.max(0, this._computeAmStaggerDelay(aboveCounter, isRelaxMode) - lateMs);
+            if (!line._isGap) aboveCounter++;
+          } else if (i <= groupEndIdx) {
+            // Active line(s) (including overlapping group): start together at exact original t_old (0ms net delay)
+            delay = Math.max(0, preLeadMs - lateMs);
+          } else {
+            // Lines below active group: exact Apple Music Android Ua.B.java stagger (+25, +44, +56, +63ms)
+            if (!line._isGap) belowCounter++;
+            delay = Math.max(0, preLeadMs + this._computeAmStaggerDelay(belowCounter, isRelaxMode) - lateMs);
           }
           applyLine(line, delay, i);
         }
@@ -7058,7 +7262,7 @@ class LyricsPlusRenderer {
         for (let i = start; i < end; i++) {
           const line = this.cachedLyricsLines[i];
           if (i > staggerAfterIndex && !line._isGap) delayCounter++;
-          const delay = i > staggerAfterIndex ? delayCounter * delayIncrement : 0;
+          const delay = i > staggerAfterIndex ? this._computeAmStaggerDelay(delayCounter, isRelaxMode) : 0;
           applyLine(line, delay, i);
         }
       }
@@ -7066,9 +7270,9 @@ class LyricsPlusRenderer {
       let delayCounter = 0;
       for (let i = end - 1; i >= start; i--) {
         const line = this.cachedLyricsLines[i];
-        let delay = i <= referenceIndex ? delayCounter * delayIncrement : 0;
+        let delay = i <= referenceIndex ? this._computeAmStaggerDelay(delayCounter, isRelaxMode) : 0;
         if (i <= referenceIndex && !line._isGap) delayCounter++;
-        if (isRelaxMode) delay = delay / 2;
+        if (isRelaxMode) delay = Math.round(delay * 0.5);
         applyLine(line, delay, i);
       }
     }
