@@ -244,6 +244,11 @@ class LyricsPlusRenderer {
     this._suggestedLineOffsetMs = -500;
     this._scrollBaseDurationMs = 750;
     this._scrollGapT = null;
+    this._cachedPreLeadMs = 0;
+    this._pendingPreLead = null;
+    this._preLeadTargetLine = null;
+    this._preLeadTargetIdx = -1;
+    this._preLeadExpiresAtMs = -Infinity;
     this._lastHighlightTime = undefined;
     this._lastPredictiveTime = undefined;
     this._lastTickMediaMs = undefined;
@@ -2786,6 +2791,11 @@ class LyricsPlusRenderer {
     this._suggestedLineOffsetMs = -500;
     this._scrollBaseDurationMs = 750;
     this._scrollGapT = null;
+    this._cachedPreLeadMs = 0;
+    this._pendingPreLead = null;
+    this._preLeadTargetLine = null;
+    this._preLeadTargetIdx = -1;
+    this._preLeadExpiresAtMs = -Infinity;
     this._lastHighlightTime = undefined;
     this._lastPredictiveTime = undefined;
     this._lastTickMediaMs = undefined;
@@ -3192,6 +3202,7 @@ class LyricsPlusRenderer {
     const linesLen = lines.length;
     const isWordByWord = !!(this.lyricsContainer && this.lyricsContainer.classList.contains("word-by-word-mode"));
     const scrollLookAheadMs = -this._suggestedLineOffsetMs;
+    const preLeadMs = (this.currentSettings && this.currentSettings.lightweight) ? 0 : (this._cachedPreLeadMs || 0);
     const activationStartDelayMs = isWordByWord ? 150 : 250;
     const overlapLookAheadMs = Math.max(250, scrollLookAheadMs - activationStartDelayMs);
     const lastLineEndLookAheadMs = 200;
@@ -3214,12 +3225,15 @@ class LyricsPlusRenderer {
       const eMs = line._endTimeMs;
 
       consider(sMs - scrollLookAheadMs);
+      if (preLeadMs > 0) consider(sMs - scrollLookAheadMs - preLeadMs);
       consider(sMs - overlapLookAheadMs);
+      if (preLeadMs > 0) consider(sMs - overlapLookAheadMs - preLeadMs);
       consider(sMs);
 
       if (eMs !== undefined) {
         consider(eMs - scrollLookAheadMs);
         consider(eMs - overlapLookAheadMs);
+        if (preLeadMs > 0) consider(eMs - overlapLookAheadMs - preLeadMs);
         consider(eMs - lastLineEndLookAheadMs);
         consider(eMs);
         consider(eMs + 1000);
@@ -3469,6 +3483,305 @@ class LyricsPlusRenderer {
    * @param {number} offsetAboveDelta - Known vertical layout shift occurring above activeLine in this tick.
    * @param {number} totalHeightDelta - Known total height change occurring in the container in this tick.
    */
+  _computeScrollDelayIncrement(durationMs = 300) {
+    const isRelaxMode = !!(this.currentSettings && this.currentSettings.relaxScroll);
+    let d = Math.min(450, durationMs > 0 ? durationMs : 300);
+    if (isRelaxMode) d *= 1.5;
+    return d * (isRelaxMode ? 0.05 : 0.1);
+  }
+
+  _getRealViewportStartIndex(scrollTop, startHint, maxIdx, shiftFn = null) {
+    const lines = this.cachedLyricsLines;
+    if (!lines || lines.length === 0) return 0;
+    const len = lines.length;
+    const limit = Math.min(len - 1, Math.max(0, maxIdx));
+    let i = Math.max(0, Math.min(startHint, limit));
+    const bottomOf = (idx) => lines[idx].offsetTop + (shiftFn ? shiftFn(idx) : 0) + lines[idx].offsetHeight;
+    while (i > 0 && bottomOf(i - 1) > scrollTop) {
+      i--;
+    }
+    while (i < limit && bottomOf(i) <= scrollTop) {
+      i++;
+    }
+    return i;
+  }
+
+  _resolvePreLeadWindow(realVisStart, targetIdx, maxSteps = 8) {
+    const lines = this.cachedLyricsLines;
+    if (!lines || targetIdx <= realVisStart) return { startIdx: realVisStart, steps: 0 };
+    const endIdx = Math.min(lines.length, targetIdx);
+    let steps = 0;
+    let startIdx = endIdx;
+    for (let i = endIdx - 1; i >= realVisStart; i--) {
+      if (lines[i] && !lines[i]._isGap) {
+        if (steps >= maxSteps) break;
+        steps++;
+      }
+      startIdx = i;
+    }
+    return { startIdx: steps > 0 ? startIdx : realVisStart, steps };
+  }
+
+  /**
+   * Pure JS evaluation of rawActiveIndices at a given timestamp, mirroring _updateLyricsHighlight.
+   */
+  _evalRawActiveAt(
+    probeTime,
+    scrollLookAheadMs,
+    overlapLookAheadMs,
+    lastLineEndLookAheadMs,
+    simActiveIndices,
+    simActiveIdSet,
+    outRaw
+  ) {
+    const lines = this.cachedLyricsLines;
+    const linesLen = lines ? lines.length : 0;
+    outRaw.length = 0;
+    if (linesLen === 0) return;
+
+    let predictiveTime = probeTime + scrollLookAheadMs;
+    if (this._lastPredictiveTime !== undefined && predictiveTime < this._lastPredictiveTime) {
+      predictiveTime = this._lastPredictiveTime;
+    }
+    const overlapTime = probeTime + overlapLookAheadMs;
+    const lastLinePredictiveTime = probeTime + lastLineEndLookAheadMs;
+
+    const searchIdx = this._getLineIndexAtTime(predictiveTime, this._lastActiveIndex);
+    let scanStart = Math.max(0, (searchIdx !== -1 ? searchIdx : this._lastActiveIndex) - 2);
+    while (scanStart > 0 && lines[scanStart - 1]._endTimeMs > overlapTime) {
+      scanStart--;
+    }
+
+    let maxActiveEndMs = -Infinity;
+    for (let i = scanStart; i < linesLen; i++) {
+      const line = lines[i];
+      if (line._startTimeMs > predictiveTime) break;
+      const isOverlappingNext = outRaw.length > 0 && line._startTimeMs < maxActiveEndMs;
+      const startCheckTime = (isOverlappingNext && !simActiveIdSet.has(line.id))
+        ? overlapTime
+        : predictiveTime;
+      const nextLine = i + 1 < linesLen ? lines[i + 1] : null;
+      const overlapsNextLine = !!(
+        nextLine &&
+        !nextLine._isGap &&
+        !line._isGap &&
+        nextLine._startTimeMs < line._endTimeMs
+      );
+      const isLastLyricLine = !nextLine || !nextLine.classList.contains("lyrics-line");
+      const endCheckTime = overlapsNextLine
+        ? overlapTime
+        : (isLastLyricLine ? lastLinePredictiveTime : predictiveTime);
+      if (startCheckTime >= line._startTimeMs && endCheckTime < line._endTimeMs) {
+        outRaw.push(i);
+        if (line._endTimeMs > maxActiveEndMs) {
+          maxActiveEndMs = line._endTimeMs;
+        }
+      }
+    }
+
+    if (outRaw.length === 0 && simActiveIndices.length > 0) {
+      for (let k = 0; k < simActiveIndices.length; k++) {
+        const prevIdx = simActiveIndices[k];
+        const prevLine = lines[prevIdx];
+        const nextAfterPrev = (prevIdx >= 0 && prevIdx + 1 < linesLen) ? lines[prevIdx + 1] : null;
+        const prevIsLastLyricLine = !nextAfterPrev || !nextAfterPrev.classList.contains("lyrics-line");
+        const prevEndCheckTime = prevIsLastLyricLine ? lastLinePredictiveTime : predictiveTime;
+        if (
+          prevLine &&
+          prevEndCheckTime < prevLine._endTimeMs &&
+          probeTime + LyricsPlusRenderer._SCROLL_LEAD_MAX >= prevLine._startTimeMs
+        ) {
+          outRaw.push(prevIdx);
+        }
+      }
+    }
+
+    if (outRaw.length > 0 && simActiveIndices.length > 0) {
+      const minCurrentActive = simActiveIndices[0];
+      let writeIdx = 0;
+      for (let i = 0; i < outRaw.length; i++) {
+        const idx = outRaw[i];
+        if (!(idx > 0 && idx < minCurrentActive)) {
+          outRaw[writeIdx++] = idx;
+        }
+      }
+      outRaw.length = writeIdx;
+      if (outRaw.length === 0) {
+        for (let i = 0; i < simActiveIndices.length; i++) {
+          outRaw.push(simActiveIndices[i]);
+        }
+      }
+    }
+
+    if (outRaw.length >= 2) {
+      let anyHasBg = false;
+      for (let i = 0; i < outRaw.length; i++) {
+        if (this._getBgVocalWrap(lines[outRaw[i]])) {
+          anyHasBg = true;
+          break;
+        }
+      }
+      if (anyHasBg) {
+        const lastIdx = outRaw[outRaw.length - 1];
+        const prevIdx = outRaw[outRaw.length - 2];
+        const isConsecutive = (lastIdx - prevIdx === 1);
+        const prevLine = lines[prevIdx];
+        const lastLine = lines[lastIdx];
+        const prevHasNoActiveMainWords = !this._hasActiveMainVocals(prevLine, probeTime);
+        const prevHasBg = !!this._getBgVocalWrap(prevLine);
+        const lastHasBg = !!this._getBgVocalWrap(lastLine);
+
+        outRaw.length = 0;
+        if (isConsecutive && (prevHasNoActiveMainWords || !prevHasBg || !lastHasBg)) {
+          outRaw.push(prevIdx);
+        }
+        outRaw.push(lastIdx);
+      }
+    }
+  }
+
+  /**
+   * Steps chronologically through every exact line boundary in (currentTime, currentTime + maxProbeMs]
+   * so short overlaps (even 1ms) are visited in order and never skipped over.
+   * Returns { targetIdx, transitionTimeMs } for the FIRST real primary scroll, or null if none occurs.
+   */
+  _findNextPreLeadTransition(
+    currentTime,
+    maxProbeMs,
+    scrollLookAheadMs,
+    overlapLookAheadMs,
+    lastLineEndLookAheadMs,
+    currentActiveIndices,
+    curPrimaryIdx
+  ) {
+    const lines = this.cachedLyricsLines;
+    const linesLen = lines ? lines.length : 0;
+    if (linesLen === 0 || maxProbeMs <= 0) return null;
+
+    const hiTime = currentTime + maxProbeMs;
+    const events = this._preLeadEvents || (this._preLeadEvents = []);
+    events.length = 0;
+    const addEvt = (t) => {
+      if (Number.isFinite(t) && t > currentTime && t <= hiTime) {
+        events.push(t);
+      }
+    };
+
+    const scanLo = Math.max(0, curPrimaryIdx);
+    const scanHi = Math.min(linesLen - 1, curPrimaryIdx + 5);
+    for (let i = scanLo; i <= scanHi; i++) {
+      const l = lines[i];
+      if (!l) continue;
+      if (Number.isFinite(l._startTimeMs)) {
+        addEvt(l._startTimeMs - scrollLookAheadMs);
+        addEvt(l._startTimeMs - overlapLookAheadMs);
+      }
+      if (Number.isFinite(l._endTimeMs)) {
+        addEvt(l._endTimeMs - scrollLookAheadMs);
+        addEvt(l._endTimeMs - overlapLookAheadMs);
+        addEvt(l._endTimeMs - lastLineEndLookAheadMs);
+      }
+    }
+    if (events.length === 0) return null;
+    events.sort((a, b) => a - b);
+
+    const simActive = currentActiveIndices.slice();
+    const simIdSet = new Set(this.activeLineIds);
+    const probeRaw = this._preLeadProbeActive || (this._preLeadProbeActive = []);
+
+    let lastEvalT = -Infinity;
+    let firstTransition = null;
+    for (let e = 0; e < events.length; e++) {
+      const evtT = events[e];
+      if (evtT - lastEvalT < 0.05) continue;
+      lastEvalT = evtT;
+      // Evaluate right after the boundary (+0.1ms) to cleanly cross >= / < comparisons
+      const evalT = Math.min(hiTime, evtT + 0.1);
+
+      this._evalRawActiveAt(
+        evalT,
+        scrollLookAheadMs,
+        overlapLookAheadMs,
+        lastLineEndLookAheadMs,
+        simActive,
+        simIdSet,
+        probeRaw
+      );
+      if (probeRaw.length === 0) continue;
+
+      let isNonEmptySubset = false;
+      if (probeRaw.length <= simActive.length) {
+        isNonEmptySubset = true;
+        for (let i = 0; i < probeRaw.length; i++) {
+          if (!simActive.includes(probeRaw[i])) {
+            isNonEmptySubset = false;
+            break;
+          }
+        }
+        if (isNonEmptySubset) {
+          const maxRawIdx = probeRaw[probeRaw.length - 1];
+          for (let i = 0; i < simActive.length; i++) {
+            const cIdx = simActive[i];
+            if (!probeRaw.includes(cIdx) && maxRawIdx >= cIdx + 2) {
+              isNonEmptySubset = false;
+              break;
+            }
+          }
+        }
+      }
+
+      if (isNonEmptySubset) continue;
+
+      let isContiguous = true;
+      for (let i = 1; i < probeRaw.length; i++) {
+        if (probeRaw[i] - probeRaw[i - 1] !== 1) {
+          isContiguous = false;
+          break;
+        }
+      }
+      let hasIntersection = false;
+      for (let i = 0; i < probeRaw.length; i++) {
+        if (simActive.includes(probeRaw[i])) {
+          hasIntersection = true;
+          break;
+        }
+      }
+      const rFirst = probeRaw[0];
+      const rLast = probeRaw[probeRaw.length - 1];
+      const sLast = simActive.length > 0 ? simActive[simActive.length - 1] : -1;
+
+      let nextPrimary;
+      if (hasIntersection && rLast > sLast && !isContiguous) {
+        nextPrimary = rLast;
+      } else if (probeRaw.length > 3) {
+        nextPrimary = Math.max(rFirst, rLast - 2);
+      } else {
+        nextPrimary = rFirst;
+      }
+
+      if (nextPrimary > curPrimaryIdx && nextPrimary < linesLen) {
+        // If another boundary occurs within the same animation frame (< 16ms),
+        // let the loop advance past sub-frame transients (e.g. 1ms overlaps).
+        if (e + 1 < events.length && (events[e + 1] - evtT) < 16) {
+          // Record as fallback in case the next boundary is a subset that keeps this primary
+          if (!firstTransition) firstTransition = { targetIdx: nextPrimary, transitionTimeMs: evtT };
+        } else {
+          return { targetIdx: nextPrimary, transitionTimeMs: evtT };
+        }
+      }
+
+      // Update simulated active set and continue stepping through later boundaries
+      simActive.length = 0;
+      simIdSet.clear();
+      for (let i = 0; i < probeRaw.length; i++) {
+        simActive.push(probeRaw[i]);
+        if (lines[probeRaw[i]]) simIdSet.add(lines[probeRaw[i]].id);
+      }
+    }
+
+    return firstTransition;
+  }
+
   _captureScrollSnapshot(activeLine, offsetAboveDelta = 0, totalHeightDelta = 0, layoutShifts = null) {
     if (!activeLine || !this.lyricsContainer) return null;
     if (this._containerDisplayCache === undefined) {
@@ -3536,6 +3849,13 @@ class LyricsPlusRenderer {
     while (end < len && (linesArr[end].offsetTop + shiftAboveLine(end)) < reachBottom) end++;
     end = Math.min(len, end + SCROLL_TAIL_MIN_LINES);
 
+    const start = Math.min(visMin, Math.max(0, referenceIndex));
+    const targetIdx = this._lineIndex(activeLine);
+    const realVisStart = this._getRealViewportStartIndex(scrollTop, start, Math.max(0, referenceIndex));
+    const nextRealVisStart = targetIdx >= 0
+      ? this._getRealViewportStartIndex(targetTop, start, targetIdx, shiftAboveLine)
+      : realVisStart;
+
     return {
       hidden: false,
       scrollContainer,
@@ -3549,7 +3869,9 @@ class LyricsPlusRenderer {
       referenceIndex,
       visMin,
       visMax,
-      start: Math.min(visMin, Math.max(0, referenceIndex)),
+      start,
+      realVisStart,
+      nextRealVisStart,
       end
     };
   }
@@ -3912,7 +4234,34 @@ class LyricsPlusRenderer {
       }
     }
 
-    const shouldScroll = !!(
+    if (isSeek || this.isUserControllingScroll) {
+      this._preLeadTargetLine = null;
+      this._preLeadTargetIdx = -1;
+      this._preLeadExpiresAtMs = -Infinity;
+    }
+
+    let suppressPreLeadRollback = false;
+    if (this._preLeadTargetLine && !isForceScroll && !isSeek) {
+      const ltsIdx = lineToScroll ? this._lineIndex(lineToScroll) : -1;
+      if (
+        lineToScroll === this._preLeadTargetLine ||
+        ltsIdx >= this._preLeadTargetIdx ||
+        currentTime > this._preLeadExpiresAtMs
+      ) {
+        this._preLeadTargetLine = null;
+        this._preLeadTargetIdx = -1;
+        this._preLeadExpiresAtMs = -Infinity;
+      } else if (
+        this.currentPrimaryActiveLine === this._preLeadTargetLine &&
+        ltsIdx >= 0 &&
+        ltsIdx < this._preLeadTargetIdx
+      ) {
+        suppressPreLeadRollback = true;
+      }
+    }
+
+    let shouldScroll = !!(
+      !suppressPreLeadRollback &&
       lineToScroll &&
       (lineToScroll !== this.currentPrimaryActiveLine || isForceScroll) &&
       (!this.isUserControllingScroll || isForceScroll)
@@ -3973,6 +4322,75 @@ class LyricsPlusRenderer {
             if (h >= 0.5) {
               const idx = this._lineIndex(line);
               if (idx >= 0) bgShifts.push({ idx, shift: h });
+            }
+          }
+        }
+      }
+    }
+
+    // Pre-lead real-viewport stagger: start scroll leadSteps * delayIncrement earlier
+    // so lines above active stagger from the real viewport top while the active line
+    // still begins moving at its exact original timing (0ms net delay).
+    let pendingPreLead = null;
+    if (this.currentSettings && this.currentSettings.lightweight) {
+      this._cachedPreLeadMs = 0;
+    } else if (
+      !shouldScroll &&
+      !suppressPreLeadRollback &&
+      !isSeek &&
+      !this.isUserControllingScroll &&
+      !(this._scrollAnimationState && this._scrollAnimationState.isAnimating) &&
+      this.currentPrimaryActiveLine &&
+      this.lyricsContainer
+    ) {
+      if (this._containerDisplayCache === undefined) {
+        this._containerDisplayCache = getComputedStyle(this.lyricsContainer).display;
+      }
+      const scroller = this._containerDisplayCache === "block" ? this.lyricsContainer.parentElement : null;
+      const curPrimaryIdx = this._lineIndex(this.currentPrimaryActiveLine);
+      if (scroller && curPrimaryIdx >= 0 && curPrimaryIdx + 1 < linesLen) {
+        let visMinHint = curPrimaryIdx;
+        if (this.visibleLineIds.size > 0 && this._lineById) {
+          for (const id of this.visibleLineIds) {
+            const vi = this._lineById.get(id)?._idx;
+            if (vi !== undefined && vi < visMinHint) visMinHint = vi;
+          }
+        }
+        const rawVisStart = this._getRealViewportStartIndex(scroller.scrollTop, visMinHint, curPrimaryIdx);
+        const delayInc = this._computeScrollDelayIncrement(scrollDurationMs);
+        const maxProbeSteps = this._resolvePreLeadWindow(rawVisStart, Math.min(linesLen - 1, curPrimaryIdx + 2)).steps;
+        const maxProbeMs = maxProbeSteps * delayInc;
+        const nextStepEst = this._resolvePreLeadWindow(rawVisStart, curPrimaryIdx + 1).steps;
+        this._cachedPreLeadMs = nextStepEst * delayInc;
+
+        if (maxProbeMs > 0) {
+          const transition = this._findNextPreLeadTransition(
+            currentTime,
+            maxProbeMs,
+            scrollLookAheadMs,
+            overlapLookAheadMs,
+            lastLineEndLookAheadMs,
+            currentActiveIndices,
+            curPrimaryIdx
+          );
+
+          if (transition) {
+            const { targetIdx, transitionTimeMs } = transition;
+            const { startIdx: finalVisStart, steps: finalSteps } = this._resolvePreLeadWindow(rawVisStart, targetIdx);
+            const finalPreLeadMs = finalSteps * delayInc;
+            this._cachedPreLeadMs = finalPreLeadMs;
+            const msUntilScroll = transitionTimeMs - currentTime;
+
+            if (finalSteps > 0 && msUntilScroll > 0 && msUntilScroll <= finalPreLeadMs) {
+              lineToScroll = lines[targetIdx];
+              shouldScroll = true;
+              pendingPreLead = {
+                realVisStart: finalVisStart,
+                targetIdx,
+                steps: finalSteps,
+                lateMs: Math.max(0, finalPreLeadMs - msUntilScroll),
+                transitionTimeMs
+              };
             }
           }
         }
@@ -4072,17 +4490,37 @@ class LyricsPlusRenderer {
           this._scheduleGapClose(gapPlan.scheduleClose[i]);
         }
       }
+      if (scrollSnapshot && !scrollSnapshot.hidden && !(this.currentSettings && this.currentSettings.lightweight)) {
+        const scrolledIdx = this._lineIndex(lineToScroll);
+        if (scrolledIdx >= 0 && scrolledIdx + 1 < linesLen) {
+          const nextSteps = this._resolvePreLeadWindow(scrollSnapshot.nextRealVisStart, scrolledIdx + 1).steps;
+          this._cachedPreLeadMs = nextSteps * this._computeScrollDelayIncrement(scrollDurationMs);
+        } else {
+          this._cachedPreLeadMs = 0;
+        }
+      }
       this._pendingGapShifts = isForceScroll ? null : gapShifts;
+      this._pendingPreLead = isForceScroll ? null : pendingPreLead;
       const scrollT0Before = this._scrollAnimT0;
       // Scroll BEFORE mutating .active / .fullscreen-focused so scrollTo executes on a clean layout tree
       this._updatePositionClassesAndScroll(lineToScroll, isForceScroll, scrollDurationMs, scrollSnapshot);
       scrollAnimated = isForceScroll || this._scrollAnimT0 !== scrollT0Before;
       this._pendingGapShifts = null;
+      this._pendingPreLead = null;
+      if (!isForceScroll && pendingPreLead) {
+        this._preLeadTargetLine = lineToScroll;
+        this._preLeadTargetIdx = pendingPreLead.targetIdx;
+        this._preLeadExpiresAtMs = pendingPreLead.transitionTimeMs + 150;
+      } else {
+        this._preLeadTargetLine = null;
+        this._preLeadTargetIdx = -1;
+        this._preLeadExpiresAtMs = -Infinity;
+      }
       this.lastPrimaryActiveLine = this.currentPrimaryActiveLine;
       this.currentPrimaryActiveLine = lineToScroll;
     } else if (hasChanged) {
       this._openActiveGapsNow(this._tempActiveLines, tempActiveCount);
-      if (this.isUserControllingScroll) this._scheduleHiddenGapCloses();
+      this._scheduleHiddenGapCloses();
     }
 
     for (let i = 0; i < deactivating.length; i++) {
@@ -6566,7 +7004,8 @@ class LyricsPlusRenderer {
 
     let totalShift = 0;
     if (gapShifts) for (let g = 0; g < gapShifts.length; g++) totalShift += gapShifts[g].shift;
-    const newIndex = this._lastActiveIndex;
+    const preLead = this._pendingPreLead;
+    const newIndex = preLead ? preLead.targetIdx : this._lastActiveIndex;
     let scrollingDown;
     if (newIndex > referenceIndex) scrollingDown = true;
     else if (newIndex < referenceIndex) scrollingDown = false;
@@ -6595,17 +7034,33 @@ class LyricsPlusRenderer {
     this._scrollAnimT0 = performance.now();
 
     if (scrollingDown) {
-      const staggerAfterIndex = Math.max(
-        referenceIndex,
-        this._lastActiveIndex || 0,
-        this._lastActiveGroupEndIndex || 0
-      );
-      let delayCounter = 0;
-      for (let i = start; i < end; i++) {
-        const line = this.cachedLyricsLines[i];
-        if (i > staggerAfterIndex && !line._isGap) delayCounter++;
-        const delay = i > staggerAfterIndex ? delayCounter * delayIncrement : 0;
-        applyLine(line, delay, i);
+      if (preLead && preLead.steps > 0) {
+        const preVisStart = preLead.realVisStart;
+        const lateMs = preLead.lateMs || 0;
+        const loopStart = Math.min(start, preVisStart);
+        let delayCounter = 0;
+        for (let i = loopStart; i < end; i++) {
+          const line = this.cachedLyricsLines[i];
+          let delay = 0;
+          if (i >= preVisStart) {
+            delay = Math.max(0, delayCounter * delayIncrement - lateMs);
+            if (!line._isGap) delayCounter++;
+          }
+          applyLine(line, delay, i);
+        }
+      } else {
+        const staggerAfterIndex = Math.max(
+          referenceIndex,
+          this._lastActiveIndex || 0,
+          this._lastActiveGroupEndIndex || 0
+        );
+        let delayCounter = 0;
+        for (let i = start; i < end; i++) {
+          const line = this.cachedLyricsLines[i];
+          if (i > staggerAfterIndex && !line._isGap) delayCounter++;
+          const delay = i > staggerAfterIndex ? delayCounter * delayIncrement : 0;
+          applyLine(line, delay, i);
+        }
       }
     } else {
       let delayCounter = 0;
@@ -7704,6 +8159,11 @@ class LyricsPlusRenderer {
     this._suggestedLineOffsetMs = -500;
     this._scrollBaseDurationMs = 750;
     this._scrollGapT = null;
+    this._cachedPreLeadMs = 0;
+    this._pendingPreLead = null;
+    this._preLeadTargetLine = null;
+    this._preLeadTargetIdx = -1;
+    this._preLeadExpiresAtMs = -Infinity;
     this._lastHighlightTime = undefined;
     this._lastPredictiveTime = undefined;
     this._lastTickMediaMs = undefined;
