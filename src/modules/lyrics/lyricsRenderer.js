@@ -4973,15 +4973,19 @@ class LyricsPlusRenderer {
         ? nextPiece.startTime
         : (isRowEnd && Number.isFinite(nextRowSnapMs) ? nextRowSnapMs : Infinity);
       const leadPx = LyricsPlusRenderer._computeSweepLead(fadeWidth, piece, isRowEnd);
-      const targetEndLineP = Math.max(currentLineP, pieceX + wordWidth + leadPx);
-      const movePx = targetEndLineP - currentLineP;
-      const dur = effectiveEnd - effectiveStart;
       const isSplitScript = piece.isSplitScript !== undefined
         ? piece.isSplitScript
         : LyricsPlusRenderer._NEED_SPLIT_CHAR_RE.test((piece.word || "").trim());
       const allowSplitRush = isRowEnd && !piece.isInternalSegment && isSplitScript && !piece.isPronunciation;
+      const includeEndPad = isRowEnd && !piece.isInternalSegment && (!isSplitScript || piece.hasWiderWrap);
       const rowEdgeFullP = Math.max(rowContainerWidth, pieceX + wordWidth) + fadeWidth;
       const padSnapP = pieceX + wordWidth + fadeWidth + (piece.padding || 0);
+      const targetEndLineP = Math.max(
+        currentLineP,
+        pieceX + wordWidth + leadPx + (includeEndPad ? (piece.padding || 0) : 0)
+      );
+      const movePx = targetEndLineP - currentLineP;
+      const dur = effectiveEnd - effectiveStart;
 
       if (dur > 0 && nextStartTime < effectiveEnd) {
         const cutTime = Math.max(effectiveStart, nextStartTime);
@@ -5007,20 +5011,11 @@ class LyricsPlusRenderer {
         if (allowSplitRush) {
           const tailEndMs = Math.min(lineStartTime + totalFadeDuration, effectiveEnd + 500);
           const tailOffset = Math.min(1, Math.max(endOffset, (tailEndMs - lineStartTime) / totalFadeDuration));
-          const tailTargetP = Math.max(currentLineP, rowEdgeFullP);
+          const tailTargetP = Math.max(currentLineP, rowEdgeFullP, padSnapP);
           if (tailOffset > lastTime) {
             currentLineP = tailTargetP;
             pushPoint(tailOffset, currentLineP);
             lastTimeMs = tailEndMs;
-          }
-          if (padSnapP > currentLineP + 0.01) {
-            currentLineP = padSnapP;
-            pushPoint(lastTime, currentLineP);
-          }
-        } else if (isRowEnd && !piece.isInternalSegment && (!isSplitScript || piece.hasWiderWrap)) {
-          if (padSnapP > currentLineP + 0.01) {
-            currentLineP = padSnapP;
-            pushPoint(endOffset, currentLineP);
           }
         }
       }
