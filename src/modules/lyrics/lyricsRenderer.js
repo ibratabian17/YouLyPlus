@@ -4665,7 +4665,7 @@ class LyricsPlusRenderer {
     }
 
     const ms = this._lastScrollDurationMs || 400;
-    const easing = this._appliedScrollEasing || "cubic-bezier(.41, 0, .12, .99)";
+    const easing = this._appliedScrollEasing || "cubic-bezier(0.4, 0.1, 0, 1)";
     const userScrolling = !!(containerEl && containerEl.classList.contains("user-scrolling"));
     const elapsed = performance.now() - (this._scrollAnimT0 || -1e9);
     const lineDelay = (line) => {
@@ -4701,6 +4701,7 @@ class LyricsPlusRenderer {
     for (let e = 0; e < events.length; e++) {
       const ev = events[e];
       const ownDelay = lineDelay(ev.line);
+      const delayStr = `${Math.round(ownDelay)}ms`;
       const bgContainer = ev.wrap.parentElement;
       if (bgContainer) {
         if (bgContainer._scrollDur !== durStr) {
@@ -4710,6 +4711,10 @@ class LyricsPlusRenderer {
         if (bgContainer._scrollEase !== easing) {
           bgContainer.style.setProperty("--scroll-easing", easing);
           bgContainer._scrollEase = easing;
+        }
+        if (bgContainer._scrollDelay !== delayStr) {
+          bgContainer.style.setProperty("--scroll-delay", delayStr);
+          bgContainer._scrollDelay = delayStr;
         }
       }
       for (let el = bgContainer && bgContainer.nextElementSibling; el; el = el.nextElementSibling) {
