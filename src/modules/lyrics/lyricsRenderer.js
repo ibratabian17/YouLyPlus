@@ -1163,6 +1163,7 @@ class LyricsPlusRenderer {
           if (!(s._origSyl && s._origSyl === prevOrig)) {
             wrap = document.createElement("span");
             wrap.className = "lyrics-syllable-wrap";
+            wrap._isBg = isBgWord;
             wordSpan.appendChild(wrap);
             lineWraps.push(wrap);
             sylParent = wrap;
@@ -2397,15 +2398,75 @@ class LyricsPlusRenderer {
     const scrollTopBefore = scroller ? scroller.scrollTop : 0;
     const anchorTopBefore = canAnimate && anchorLine ? anchorLine.offsetTop : null;
 
+    const shouldSnapshotWords = prevShowRoman !== nextShowRoman || nextShowRoman;
     const snapshotLines = [];
     if (canAnimate && hi >= lo) {
       for (let i = lo; i <= hi; i++) {
         const line = allTimedLines[i];
         if (!line) continue;
+        const lc = line._lineContainer;
+        const hoverHBefore = line.matches(":hover") ? line.offsetHeight : 0;
+        let wordSnapshots = null;
+        if (shouldSnapshotWords && lc && lc.offsetWidth > 0) {
+          const lcRect = lc.getBoundingClientRect();
+          const scale = lcRect.width > 0 ? (lcRect.width / lc.offsetWidth) : 1;
+          const isLineActive = line.classList.contains("active");
+          const wraps = lc._wraps;
+          if (wraps && wraps.length > 0) {
+            wordSnapshots = [];
+            for (let w = 0; w < wraps.length; w++) {
+              const wrap = wraps[w];
+              if (wrap._isBg && !isLineActive) continue;
+              const r = wrap.getBoundingClientRect();
+              if (r.width > 0 || r.height > 0) {
+                wordSnapshots.push({
+                  el: wrap,
+                  x: (r.left - lcRect.left) / scale,
+                  y: (r.top - lcRect.top) / scale,
+                  dx: 0,
+                  dy: 0
+                });
+              }
+            }
+          }
+          if (prevShowTrans && nextShowTrans && lc._translationContainer) {
+            const trEl = lc._translationContainer;
+            const r = trEl.getBoundingClientRect();
+            if (r.width > 0 || r.height > 0) {
+              if (!wordSnapshots) wordSnapshots = [];
+              wordSnapshots.push({
+                el: trEl,
+                x: (r.left - lcRect.left) / scale,
+                y: (r.top - lcRect.top) / scale,
+                dx: 0,
+                dy: 0
+              });
+            }
+          }
+        }
         snapshotLines.push({
           line,
-          topBefore: line.offsetTop
+          lc,
+          topBefore: line.offsetTop,
+          dy: 0,
+          hoverHBefore,
+          hoverHAfter: 0,
+          wordSnapshots
         });
+      }
+
+      // Cancel any in-flight word FLIP animations after capturing live positions
+      // so post-mutation measurements reflect the true final resting layout.
+      for (let i = 0; i < snapshotLines.length; i++) {
+        const wsList = snapshotLines[i].wordSnapshots;
+        if (!wsList) continue;
+        for (let w = 0; w < wsList.length; w++) {
+          const el = wsList[w].el;
+          if (el._flipAnim) {
+            el._flipAnim.cancel();
+            el._flipAnim = null;
+          }
+        }
       }
     }
 
@@ -2482,14 +2543,44 @@ class LyricsPlusRenderer {
       const userScrolling = container.classList.contains("user-scrolling");
       const elapsed = performance.now() - (this._scrollAnimT0 || -1e9);
 
+      // Batch all post-mutation layout reads before launching WAAPI animations
+      for (let i = 0; i < snapshotLines.length; i++) {
+        const item = snapshotLines[i];
+        item.dy = (item.topBefore - scrollTopBefore) - (item.line.offsetTop - scrollTopAfter);
+        if (item.hoverHBefore > 0) {
+          item.hoverHAfter = item.line.offsetHeight;
+        }
+        const wsList = item.wordSnapshots;
+        const lc = item.lc;
+        if (wsList && wsList.length > 0 && lc && lc.offsetWidth > 0) {
+          const lcRectAfter = lc.getBoundingClientRect();
+          const scaleAfter = lcRectAfter.width > 0 ? (lcRectAfter.width / lc.offsetWidth) : 1;
+          for (let w = 0; w < wsList.length; w++) {
+            const ws = wsList[w];
+            const rAfter = ws.el.getBoundingClientRect();
+            ws.dx = ws.x - (rAfter.left - lcRectAfter.left) / scaleAfter;
+            ws.dy = ws.y - (rAfter.top - lcRectAfter.top) / scaleAfter;
+          }
+        }
+      }
+
       for (let i = 0; i < snapshotLines.length; i++) {
         const item = snapshotLines[i];
         const line = item.line;
-        const dy = (item.topBefore - scrollTopBefore) - (line.offsetTop - scrollTopAfter);
         const delay = (!userScrolling && line._scrollAnim)
           ? Math.max(0, (line._scrollDelay || 0) - elapsed)
           : 0;
-        LyricsPlusRenderer._flipTranslateY(line, dy, ms, easing, delay);
+        LyricsPlusRenderer._flipTranslateY(line, item.dy, ms, easing, delay);
+        if (item.hoverHBefore > 0 && item.hoverHAfter > 0) {
+          LyricsPlusRenderer._flipHoverPlate(line, item.hoverHBefore, item.hoverHAfter, ms, easing, delay);
+        }
+        const wsList = item.wordSnapshots;
+        if (wsList && wsList.length > 0) {
+          for (let w = 0; w < wsList.length; w++) {
+            const ws = wsList[w];
+            LyricsPlusRenderer._flipTranslate(ws.el, ws.dx, ws.dy, ms, easing, delay);
+          }
+        }
       }
     }
 
@@ -4304,6 +4395,7 @@ class LyricsPlusRenderer {
             const wrap = this._getBgVocalWrap(line);
             if (wrap) {
               const h = this._measureBgHeight(wrap);
+              line._hoverHBefore = line.matches(":hover") ? line.offsetHeight : 0;
               bgToggled.push(line, false);
               if (h >= 0.5) {
                 const idx = this._lineIndex(line);
@@ -4323,6 +4415,7 @@ class LyricsPlusRenderer {
           const wrap = this._getBgVocalWrap(line);
           if (wrap) {
             const h = this._measureBgHeight(wrap);
+            line._hoverHBefore = line.matches(":hover") ? line.offsetHeight : 0;
             bgToggled.push(line, true);
             if (h >= 0.5) {
               const idx = this._lineIndex(line);
@@ -4717,6 +4810,18 @@ class LyricsPlusRenderer {
           bgContainer._scrollDelay = delayStr;
         }
       }
+      const hoverHBefore = ev.line._hoverHBefore;
+      ev.line._hoverHBefore = 0;
+      if (hoverHBefore > 0.5) {
+        LyricsPlusRenderer._flipHoverPlate(
+          ev.line,
+          hoverHBefore,
+          hoverHBefore + ev.delta,
+          ms,
+          easing,
+          ownDelay
+        );
+      }
       for (let el = bgContainer && bgContainer.nextElementSibling; el; el = el.nextElementSibling) {
         LyricsPlusRenderer._flipTranslateY(el, -ev.delta, ms, easing, ownDelay);
       }
@@ -4730,6 +4835,63 @@ class LyricsPlusRenderer {
       { duration: ms, delay, easing, fill: "backwards", composite: "add" }
     );
     anim.onfinish = () => anim.cancel();
+  }
+
+  static _flipTranslate(el, dx, dy, ms, easing, delay = 0) {
+    if (!el || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) return;
+    if (el._flipAnim) {
+      el._flipAnim.cancel();
+      el._flipAnim = null;
+    }
+    const anim = el.animate(
+      [
+        { transform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)` },
+        { transform: "translate3d(0px, 0px, 0)" }
+      ],
+      { duration: ms, delay, easing, fill: "backwards", composite: "add" }
+    );
+    el._flipAnim = anim;
+    anim.onfinish = () => {
+      if (el._flipAnim === anim) el._flipAnim = null;
+      anim.cancel();
+    };
+  }
+
+  static _flipHoverPlate(line, hBefore, hAfter, ms, easing, delay = 0) {
+    if (!line || !(hBefore > 0.5) || !(hAfter > 0.5)) return;
+    if (line._hoverFlipAnim) {
+      const p = line._hoverFlipAnim.effect?.getComputedTiming?.().progress;
+      if (typeof p === "number" && Number.isFinite(p) && line._hoverHStart > 0 && line._hoverHEnd > 0) {
+        hBefore = line._hoverHStart + (line._hoverHEnd - line._hoverHStart) * p;
+      }
+      line._hoverFlipAnim.cancel();
+      line._hoverFlipAnim = null;
+    }
+    if (Math.abs(hAfter - hBefore) < 0.5) return;
+    const scaleY = hBefore / hAfter;
+    if (!Number.isFinite(scaleY) || Math.abs(scaleY - 1) < 0.002) return;
+    try {
+      const anim = line.animate(
+        [
+          { transform: `scaleY(${scaleY.toFixed(4)})` },
+          { transform: "scaleY(1)" }
+        ],
+        { duration: ms, delay, easing, fill: "backwards", pseudoElement: "::before" }
+      );
+      line._hoverFlipAnim = anim;
+      line._hoverHStart = hBefore;
+      line._hoverHEnd = hAfter;
+      anim.onfinish = () => {
+        if (line._hoverFlipAnim === anim) {
+          line._hoverFlipAnim = null;
+          line._hoverHStart = 0;
+          line._hoverHEnd = 0;
+        }
+        anim.cancel();
+      };
+    } catch (_) {
+      // Ignore on environments without WAAPI pseudoElement support
+    }
   }
 
   _getLineIndexAtTime(timeMs, startHintIndex = 0) {
