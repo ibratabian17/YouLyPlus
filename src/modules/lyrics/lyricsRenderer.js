@@ -7883,16 +7883,16 @@ class LyricsPlusRenderer {
 
   _createControlButtons() {
     this.buttonsWrapper = document.getElementById("lyrics-plus-buttons-wrapper");
+    const originalLyricsSection = document.querySelector(
+      this.uiConfig.buttonParent || this.uiConfig.patchParent
+    );
 
     if (!this.buttonsWrapper) {
       this.buttonsWrapper = document.createElement("div");
       this.buttonsWrapper.id = "lyrics-plus-buttons-wrapper";
-      const originalLyricsSection = document.querySelector(
-        this.uiConfig.buttonParent || this.uiConfig.patchParent
-      );
-      if (originalLyricsSection) {
-        originalLyricsSection.appendChild(this.buttonsWrapper);
-      }
+    }
+    if (originalLyricsSection && this.buttonsWrapper.parentElement !== originalLyricsSection) {
+      originalLyricsSection.appendChild(this.buttonsWrapper);
     }
 
     if (!this._boundDocumentClickHandler) {
@@ -7981,7 +7981,9 @@ class LyricsPlusRenderer {
       this.dropdownMenu = document.createElement("div");
       this.dropdownMenu.id = "lyrics-plus-translation-dropdown";
       this.dropdownMenu.classList.add("hidden");
-      parentWrapper?.appendChild(this.dropdownMenu);
+    }
+    if (parentWrapper && !parentWrapper.contains(this.dropdownMenu)) {
+      parentWrapper.appendChild(this.dropdownMenu);
     }
 
     if (typeof this.currentDisplayMode === "undefined") return;
@@ -8056,7 +8058,9 @@ class LyricsPlusRenderer {
       this.optionsDropdown = document.createElement("div");
       this.optionsDropdown.id = "lyrics-plus-options-dropdown";
       this.optionsDropdown.className = "lyrics-plus-menu-dropdown hidden";
-      parentWrapper?.appendChild(this.optionsDropdown);
+    }
+    if (parentWrapper && !parentWrapper.contains(this.optionsDropdown)) {
+      parentWrapper.appendChild(this.optionsDropdown);
     }
     this._renderOptionsMenuMain();
   }

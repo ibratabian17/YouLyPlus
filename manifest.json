@@ -11,6 +11,7 @@
   "host_permissions": [
     "*://*.music.youtube.com/*",
     "*://*.tidal.com/*",
+    "*://resources.tidal.com/*",
     "*://*.music.apple.com/*",
     "https://api.deepl.com/*",
     "https://api-free.deepl.com/*",
@@ -104,8 +105,19 @@
         "*://*.tidal.com/*"
       ],
       "js": [
+        "src/inject/tidal/earlyHook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.tidal.com/*"
+      ],
+      "js": [
         "src/lib/subtitleRetimer.js",
         "src/lib/polyfill.js",
+        "src/lib/colorTunes.js",
         "src/localization.js",
         "src/modules/lyrics/settings.js",
         "src/modules/lyrics/lyricsManager.js",
@@ -138,6 +150,7 @@
         "src/modules/lyrics/lyrics.css",
         "src/modules/tidal/style.css",
         "src/lib/parser.js",
+        "src/lib/xmldom.min.js",
         "src/inject/tidal/songTracker.js",
         "src/assets/loading.gif"
       ],
