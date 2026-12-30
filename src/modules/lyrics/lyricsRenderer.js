@@ -4622,6 +4622,12 @@ class LyricsPlusRenderer {
     } else if (hasChanged) {
       this._openActiveGapsNow(this._tempActiveLines, tempActiveCount);
       this._scheduleHiddenGapCloses();
+      if (this.currentPrimaryActiveLine) {
+        const curIdx = this._lineIndex(this.currentPrimaryActiveLine);
+        if (curIdx !== -1) {
+          this._updatePositionClasses(this.currentPrimaryActiveLine, curIdx, false);
+        }
+      }
     }
 
     for (let i = 0; i < deactivating.length; i++) {
@@ -7687,6 +7693,11 @@ class LyricsPlusRenderer {
     this._scrollToActiveLine(lineToScroll, forceScroll, false, durationScroll, snapshot);
 
     // 2. Apply position classes after scrollTo so scrollTo never triggers a synchronous style recalc
+    this._updatePositionClasses(lineToScroll, scrollLineIndex, forceScroll);
+    this._syncMaskObservation(scrollLineIndex);
+  }
+
+  _updatePositionClasses(lineToScroll, scrollLineIndex, forceScroll = false) {
     const prevClassed = this._positionClassedLines;
     const nextClassed = this._nextPositionClassedLines;
     nextClassed.length = 0;
@@ -7734,20 +7745,38 @@ class LyricsPlusRenderer {
     }
     this._lastPastLineIndex = targetPastEnd;
 
-    for (
-      let i = Math.max(0, scrollLineIndex - 4);
-      i <= Math.min(elements.length - 1, scrollLineIndex + 4);
-      i++
-    ) {
-      const position = i - scrollLineIndex;
-      if (position === 0) continue;
+    let rangeStart = scrollLineIndex;
+    let rangeEnd = scrollLineIndex;
+    const activeIndices = this._activeLineIndices;
+    if (activeIndices && activeIndices.length > 0) {
+      const firstActive = activeIndices[0];
+      const lastActive = activeIndices[activeIndices.length - 1];
+      if (firstActive < rangeStart) rangeStart = firstActive;
+      if (lastActive > rangeEnd) rangeEnd = lastActive;
+    }
+
+    const isGapEl = (el) => !!(el._isGap || el.classList.contains("lyrics-gap"));
+
+    let prevRank = 0;
+    for (let i = rangeStart - 1; i >= 0 && prevRank < 4; i--) {
       const element = elements[i];
-      assign(
-        element,
-        position === -1 ? "post-active-line"
-          : position === 1 ? "next-active-line"
-            : position < 0 ? `prev-${-position}` : `next-${position}`
-      );
+      if (isGapEl(element)) {
+        if (prevRank === 0) assign(element, "post-active-line");
+        continue;
+      }
+      prevRank++;
+      assign(element, prevRank === 1 ? "post-active-line" : `prev-${prevRank}`);
+    }
+
+    let nextRank = 0;
+    for (let i = rangeEnd + 1; i < elements.length && nextRank < 4; i++) {
+      const element = elements[i];
+      if (isGapEl(element)) {
+        if (nextRank === 0) assign(element, "next-active-line");
+        continue;
+      }
+      nextRank++;
+      assign(element, nextRank === 1 ? "next-active-line" : `next-${nextRank}`);
     }
     for (let _pi = 0; _pi < prevClassed.length; _pi++) {
       const el = prevClassed[_pi];
@@ -7758,7 +7787,6 @@ class LyricsPlusRenderer {
     }
     this._positionClassedLines = nextClassed;
     this._nextPositionClassedLines = prevClassed;
-    this._syncMaskObservation(scrollLineIndex);
   }
 
   _scrollToActiveLine(activeLine, forceScroll = false, isResize = false, durationScroll = 300, snapshot = null) {

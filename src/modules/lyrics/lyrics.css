@@ -32,8 +32,7 @@
     --lyplus-mask-dim-alpha: 0.35;
     --lyplus-sweep-gradient-width: 0.88em;
 
-    --lyplus-blur-amount: 0.07em;
-    --lyplus-blur-amount-near: 0.035em;
+    --lyplus-blur-amount: 0.1em;
 
     --lyplus-fade-gap-timing-function: ease-out;
 
@@ -188,13 +187,19 @@
 
 #lyrics-plus-container.blur-inactive-enabled:not(.not-focused) .lyrics-line:not(.active):not(.lyrics-gap),
 #lyrics-plus-container.blur-inactive-enabled:not(.not-focused) .lyrics-plus-metadata:not(.lyrics-activest) {
-    filter: blur(var(--lyplus-blur-amount));
+    filter: blur(calc(var(--lyplus-blur-amount) * var(--lyplus-blur-scale, 1)));
 }
 
-#lyrics-plus-container.blur-inactive-enabled:not(.not-focused) .lyrics-line.post-active-line:not(.lyrics-gap):not(.active),
-#lyrics-plus-container.blur-inactive-enabled:not(.not-focused) .lyrics-line.next-active-line:not(.lyrics-gap):not(.active),
-#lyrics-plus-container.blur-inactive-enabled:not(.not-focused) .lyrics-line.lyrics-activest:not(.active):not(.lyrics-gap) {
-    filter: blur(var(--lyplus-blur-amount-near));
+.lyrics-line:is(.post-active-line, .next-active-line, .lyrics-activest) {
+    --lyplus-blur-scale: 0.35;
+}
+
+.lyrics-line:is(.prev-2, .next-2) {
+    --lyplus-blur-scale: 0.58;
+}
+
+.lyrics-line:is(.prev-3, .next-3) {
+    --lyplus-blur-scale: 0.8;
 }
 
 #lyrics-plus-container.hide-offscreen .lyrics-line.viewport-hidden * {
